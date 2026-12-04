@@ -1,6 +1,6 @@
 import { CONFIG } from "./config.js";
 import { mark, timed, report } from "./perf.js";
-import { calcolaCF, controllaCF, cercaLuoghi, trovaLuogo, etichettaLuogo, deduciSesso } from "./cf.js";
+import { calcolaCF, controllaCF, cercaLuoghi, trovaLuogo, etichettaLuogo } from "./cf.js";
 import { adattaSesso, etichettaNascita, etichettaLuogo as etichettaLuogoNato } from "./genere.js";
 import { initAuth, login, logout, getClientId, saveClientId } from "./auth.js";
 import { GraphDrive, DemoDrive } from "./drive.js";
@@ -231,10 +231,8 @@ function renderList() {
       h("div", { id: "chips", class: "tabs" }), h("div", { id: "sync", class: "sync" }), h("div", { id: "banner" }), h("div", { id: "items" }));
   }
   const nl = S.sc.loose.length;
-  const mostraSessi = S.stDone && !S.st.sexDone; // finché non si è passato il sesso ai pazienti già inseriti
   $("#banner").replaceChildren(...[
     nl ? h("a", { class: "banner", href: "#/riordina" }, `⚠︎ ${nl} file sciolti da sistemare ›`) : null,
-    mostraSessi ? h("button", { class: "banner quiet btnlike", onclick: assegnaSessi }, "Assegna il sesso ai pazienti già inseriti ›") : null,
   ].filter(Boolean));
   renderItems(r.name === "p" ? r.arg : null);
 }
@@ -429,21 +427,12 @@ function viewNewPatient(isBmc) {
   const pool = isBmc ? S.sc.bmc : S.sc.patients;
   const cog = h("input", { id: "cog", placeholder: "Cognome", autocapitalize: "words", autocomplete: "off" });
   const nom = h("input", { id: "nom", placeholder: "Nome", autocapitalize: "words", autocomplete: "off" });
-  // Sesso: obbligatorio. Si propone dal nome, ma la scelta resta tua.
+  // Sesso: obbligatorio, lo scegli tu.
   const ses = h("select", { id: "ses", "aria-label": "Sesso" }, [["", "Scegli…"], ["M", "Maschio"], ["F", "Femmina"]].map(([v, t]) => h("option", { value: v }, t)));
-  const sesNota = h("div", { class: "small muted", style: "min-height:18px" });
-  let sesScelto = false;
-  ses.addEventListener("change", () => { sesScelto = true; sesNota.textContent = ""; });
-  const proponi = () => {
-    if (sesScelto) return;
-    const d = deduciSesso(nom.value || cog.value);
-    ses.value = d.sesso; sesNota.textContent = d.sesso ? (d.affidabilita === "sicuro" ? "Dedotto dal nome." : "Dedotto dal nome: controlla.") : "";
-  };
-  nom.addEventListener("input", proponi); cog.addEventListener("input", proponi);
   return h("section", { class: "card" },
     h("h2", {}, isBmc ? "Nuovo paziente BMC" : "Nuovo paziente"),
     h("p", { class: "muted" }, isBmc ? "Verrà creata la cartella “Cognome Nome” dentro la cartella BMC." : "Verrà creata la cartella “Cognome Nome” dentro la cartella Pazienti."),
-    h("label", {}, "Cognome", cog), h("label", {}, "Nome", nom), h("label", {}, "Sesso", ses), sesNota,
+    h("label", {}, "Cognome", cog), h("label", {}, "Nome", nom), h("label", {}, "Sesso", ses),
     h("div", { class: "btnrow" },
       h("a", { class: "btn", href: "#/" }, "Annulla"),
       h("button", { class: "btn primary", onclick: async () => {
@@ -863,54 +852,6 @@ const age = (iso) => {
 let luoghiP = null;
 const caricaLuoghi = () => (luoghiP ||= fetch("comuni.json").then((r) => { if (!r.ok) throw new Error("elenco dei luoghi non disponibile"); return r.json(); }).catch((e) => { luoghiP = null; throw e; }));
 
-async function mapLimit(items, n, fn) {
-  const out = [];
-  let i = 0;
-  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]); } }));
-  return out;
-}
-
-// Assegna il sesso ai pazienti già inseriti, dedotto dal nome, con una lista da controllare prima di salvare.
-async function assegnaSessi() {
-  const attesa = busy("Leggo i dati dei pazienti…");
-  let rows = [], illeggibili = 0;
-  try {
-    const metas = await mapLimit(allPatients(), 6, async (p) => ({ p, meta: await loadMeta(p) }));
-    illeggibili = metas.filter((x) => x.meta.readError).length;
-    rows = metas.filter((x) => !x.meta.readError && !x.meta.anagrafica.sesso).map(({ p, meta }) => {
-      const d = deduciSesso(meta.anagrafica.nome || p.name);
-      return { p, meta, sesso: d.sesso, aff: d.affidabilita };
-    });
-  } finally { attesa(); }
-  const ordine = { "da scegliere": 0, probabile: 1, sicuro: 2 };
-  rows.sort((x, y) => ordine[x.aff] - ordine[y.aff] || x.p.name.localeCompare(y.p.name, "it"));
-  const fine = async () => { try { await saveSettings((st) => { st.sexDone = true; }); } catch (e) { console.warn(e); } renderList(); };
-  if (!rows.length) {
-    toast(illeggibili ? `${illeggibili} pazienti non letti: riprova tra poco` : "Tutti i pazienti hanno già il sesso", !!illeggibili);
-    if (!illeggibili) await fine();
-    return;
-  }
-  const lista = h("div", { class: "sexlist" }, rows.map((r) => h("div", { class: "sexrow" },
-    h("div", {}, h("div", { class: "sexname" }, r.p.name + (r.p.group === "BMC" ? " (BMC)" : "")),
-      h("div", { class: "small " + (r.aff === "sicuro" ? "muted" : "warnmsg") }, r.aff === "sicuro" ? "dal nome" : r.aff === "probabile" ? "da controllare" : "da scegliere")),
-    h("select", { "aria-label": "Sesso di " + r.p.name, onchange: (e) => (r.sesso = e.target.value) },
-      [["", "—"], ["M", "Maschio"], ["F", "Femmina"]].map(([v, tx]) => h("option", { value: v, selected: r.sesso === v }, tx))))));
-  const incerti = rows.filter((r) => r.aff !== "sicuro").length;
-  const close = modal(`Sesso dei pazienti (${rows.length})`,
-    h("div", {}, h("p", { class: "muted small" }, `L'ho dedotto dal nome. ${incerti ? incerti + " da controllare, sono in cima." : "Sembrano tutti sicuri."} Non viene salvato nulla finché non premi Salva.`), lista),
-    [h("button", { class: "btn", onclick: () => close() }, "Annulla"),
-     h("button", { class: "btn primary", onclick: async () => {
-       close(); const done = busy("Salvo…"); let ok = 0, ko = 0;
-       await mapLimit(rows.filter((r) => r.sesso), 4, async (r) => {
-         try { r.meta.anagrafica.sesso = r.sesso; await saveMeta(r.p, r.meta); ok++; } catch (e) { ko++; r.meta.anagrafica.sesso = ""; }
-       });
-       done();
-       const vuoti = rows.filter((r) => !r.sesso).length;
-       toast(`${ok} salvati${vuoti ? `, ${vuoti} da completare a mano` : ""}${ko ? `, ${ko} non riusciti` : ""}`, !!ko);
-       if (!ko) await fine();
-     } }, "Salva")]);
-}
-
 function cardAnagrafica(p) {
   const box = h("div", { class: "card" }, h("h4", {}, "Dati anagrafici"), h("div", { class: "spinner" }));
   const show = (meta) => {
@@ -927,8 +868,6 @@ function cardAnagrafica(p) {
       const parts = p.name.trim().split(" ").filter(Boolean);
       a.cognome = parts[0] || ""; a.nome = parts.slice(1).join(" ");
     }
-    let dedotto = false;
-    if (!a.sesso) { const d = deduciSesso(a.nome || p.name); if (d.sesso) { a.sesso = d.sesso; dedotto = true; } }
 
     const campo = (k, l, t = "text") => h("label", {}, l, h("input", { type: t, value: a[k] || "", autocomplete: "off", oninput: (e) => { a[k] = e.target.value; } }));
     const luoghi = h("datalist", { id: "luoghi-nascita" });
@@ -937,8 +876,7 @@ function cardAnagrafica(p) {
       try { const dati = await caricaLuoghi(); luoghi.replaceChildren(...cercaLuoghi(dati, q).map((r) => h("option", { value: etichettaLuogo(r) }))); } catch (e) { /* senza elenco si scrive a mano */ }
     };
     const luogoIn = h("input", { value: a.luogoNascita || "", list: "luoghi-nascita", autocomplete: "off", placeholder: "Comune o stato estero", oninput: (e) => { a.luogoNascita = e.target.value; aggiornaLuoghi(e.target.value); } });
-    const ipotesi = h("span", { class: "small muted" }, dedotto ? "Dedotto dal nome: controlla." : "");
-    const sesso = h("select", { onchange: (e) => { a.sesso = e.target.value; ipotesi.textContent = ""; } },
+    const sesso = h("select", { onchange: (e) => { a.sesso = e.target.value; } },
       [["", "—"], ["M", "Maschio"], ["F", "Femmina"]].map(([v, tx]) => h("option", { value: v, selected: a.sesso === v }, tx)));
     const cfMsg = h("div", { class: "small muted", "aria-live": "polite" });
     const scelte = h("div", { class: "btnrow wrap" });
@@ -974,7 +912,7 @@ function cardAnagrafica(p) {
       h("div", { class: "grid2" },
         campo("cognome", "Cognome"), campo("nome", "Nome"), campo("nascita", "Data di nascita", "date"),
         h("label", {}, "Luogo di nascita", luogoIn, luoghi),
-        h("label", {}, "Sesso", sesso, ipotesi),
+        h("label", {}, "Sesso", sesso),
         h("label", {}, "Codice fiscale", cfIn),
         campo("indirizzo", "Residenza"), campo("telefono", "Telefono"), campo("email", "Email")),
       h("div", { class: "cfrow" }, h("button", { class: "btn small", onclick: calcola }, "Calcola il codice fiscale"), cfMsg), scelte,
