@@ -1039,7 +1039,7 @@ async function startWith(drive) {
       const r = route().name;
       if (r === "home" || r === "p") { S.reloading = true; location.reload(); } else toast("Nuova versione disponibile: ricarica la pagina quando hai finito.");
     });
-    navigator.serviceWorker.register("sw.js").catch(() => {});
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch(() => {}); // il file del service worker non va mai preso dalla memoria del browser
   }
   let a;
   try { a = await initAuth(); } catch (e) { return showFatal(e); }
