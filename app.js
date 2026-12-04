@@ -234,8 +234,10 @@ function renderItems(active) {
   const q = norm(S.q.trim());
   const lists = { studio: S.sc.patients, bmc: S.sc.bmc };
   const label = { studio: "Studio", bmc: "BMC" };
-  $("#chips").replaceChildren(...["studio", "bmc"].map((t) =>
-    h("button", { class: "tab" + (S.tab === t ? " on" : ""), onclick: () => { setTab(t); renderItems(); } }, label[t], h("span", { class: "tabn" }, String(lists[t].length)))));
+  // L'elenco principale è lo Studio (la routine). BMC è un elenco a parte, raggiungibile da un piccolo collegamento: nessun filtro.
+  $("#chips").replaceChildren(S.tab === "bmc"
+    ? h("div", { class: "bmchead" }, h("button", { class: "btn small", onclick: () => { setTab("studio"); renderItems(); } }, "‹ Pazienti"), h("span", { class: "bmctitle" }, "BMC · visite assicurative"))
+    : lists.bmc.length ? h("button", { class: "bmclink", onclick: () => { setTab("bmc"); renderItems(); } }, `BMC (${lists.bmc.length}) ›`) : "");
   const nb = $("#newbtn");
   nb.setAttribute("href", S.tab === "bmc" ? "#/paziente/bmc" : "#/paziente");
   nb.textContent = S.tab === "bmc" ? "+ Nuovo BMC" : "+ Nuovo";
@@ -266,7 +268,7 @@ function viewHome() {
     h("h2", {}, "Gestionale pazienti"),
     h("p", {}, `${S.sc.patients.length} pazienti dello Studio · ${S.sc.bmc.length} pazienti BMC · ${n} documenti.`),
     h("p", { class: "muted" }, "Seleziona un paziente dall'elenco, oppure creane uno nuovo."),
-    h("div", { class: "btnrow wrap", style: "justify-content:center" }, h("a", { class: "btn primary", href: "#/paziente" }, "+ Nuovo paziente"), h("a", { class: "btn", href: "#/paziente/bmc" }, "+ Nuovo paziente BMC")));
+    h("div", { class: "btnrow wrap", style: "justify-content:center" }, h("a", { class: "btn primary", href: "#/paziente" }, "+ Nuovo paziente"), h("a", { class: "btn small", href: "#/paziente/bmc" }, "+ Nuovo paziente BMC")));
 }
 
 // ---------- scheda paziente ----------

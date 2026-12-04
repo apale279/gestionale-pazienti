@@ -141,3 +141,9 @@ input[type=color] { height: 44px; padding: 4px; }
 .card.subtle .btn { margin: 0 6px 6px 0; }
 
 .iconbtn.spin { animation: spin .8s linear infinite; }
+
+/* BMC: elenco a parte, discreto (nessun filtro) */
+.tabs { display: flex; align-items: center; gap: 8px; padding: 0 12px 6px; }
+.bmclink { margin-left: auto; min-height: 30px; padding: 0 4px; font: inherit; font-size: 13px; color: var(--muted); background: none; border: 0; cursor: pointer; }
+.bmclink:hover { color: var(--accent); }
+.bmctitle { font-weight: 700; font-size: 14px; color: var(--muted); }
