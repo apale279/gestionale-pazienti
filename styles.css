@@ -147,3 +147,12 @@ input[type=color] { height: 44px; padding: 4px; }
 .bmclink { margin-left: auto; min-height: 30px; padding: 0 4px; font: inherit; font-size: 13px; color: var(--muted); background: none; border: 0; cursor: pointer; }
 .bmclink:hover { color: var(--accent); }
 .bmctitle { font-weight: 700; font-size: 14px; color: var(--muted); }
+
+/* foto e QR */
+.thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.thumb { position: relative; width: 84px; height: 112px; border: 1px solid var(--line, #d8dde3); border-radius: 8px; overflow: hidden; background: #f3f5f7; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb .x { position: absolute; top: 2px; right: 2px; width: 26px; height: 26px; border: 0; border-radius: 13px; background: rgba(0,0,0,.6); color: #fff; font-size: 14px; line-height: 1; cursor: pointer; }
+.scanmode { display: grid; gap: 6px; margin-bottom: 10px; }
+.qrbox { display: flex; justify-content: center; margin: 8px auto; max-width: 260px; }
+.qrbox svg { width: 100%; height: auto; }

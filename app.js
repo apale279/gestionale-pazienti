@@ -5,7 +5,7 @@ import { adattaSesso, etichettaNascita, etichettaLuogo as etichettaLuogoNato } f
 import { initAuth, login, logout, getClientId, saveClientId } from "./auth.js";
 import { GraphDrive, DemoDrive } from "./drive.js";
 import { scan, buildPlan, applyPlan, sanitizeName, extOf, stripExt, fileDate } from "./indexer.js";
-import { buildPdf, buildBmcPdf } from "./pdfgen.js";
+import { buildPdf, buildBmcPdf, buildPhotosPdf } from "./pdfgen.js";
 import { DEFAULT_BMC, EMPTY_BMC_DOC, buildBmcDocx, bmcFileName, bmcHtml, printHtml } from "./bmcdoc.js";
 import { buildDocx, docFileName, previewHtml, itDate, todayISO, EMPTY_PROFILE, DEFAULT_LAYOUT, FONTS, mergeLayout } from "./docgen.js";
 
@@ -186,7 +186,7 @@ function buildShell() {
 
 function route() {
   const p = location.hash.slice(1).split("/").filter(Boolean).map(decodeURIComponent);
-  return { name: p[0] || "home", arg: p[1] };
+  return { name: p[0] || "home", arg: p[1], extra: p[2] };
 }
 
 function render() {
@@ -207,7 +207,12 @@ function render() {
     Promise.all([S.stP, S.bmcP]).then(() => render());
     return;
   }
-  if (r.name === "p") d.append(viewPatient(r.arg));
+  if (r.name === "p") {
+    d.append(viewPatient(r.arg));
+    // Aperto dal QR del computer: si va dritti alla fotocamera di questo paziente (una volta sola).
+    const ap = r.extra === "scan" && patientByKey(r.arg);
+    if (ap) { history.replaceState(null, "", "#/p/" + encodeURIComponent(r.arg)); setTimeout(() => scanFlow(ap), 50); }
+  }
   else if (r.name === "nuovo") d.append(viewNewDoc(r.arg));
   else if (r.name === "riordina") d.append(viewReorder());
   else if (r.name === "impostazioni") d.append(viewSettings());
@@ -344,7 +349,8 @@ function viewPatient(key) {
         p.group === "BMC" ? h("a", { class: "btn primary", href: "#/bmc/" + pk }, "📋 Nuovo referto BMC") : null,
         h("a", { class: p.group === "BMC" ? "btn" : "btn primary", href: "#/nuovo/" + pk }, "📝 Nuovo documento"),
         h("button", { class: "btn", onclick: () => pick(false) }, "📎 Allega file"),
-        h("button", { class: "btn", onclick: () => pick(true) }, "📷 Scatta foto"),
+        h("button", { class: "btn", onclick: () => scanFlow(p) }, "📷 Scatta foto"),
+        matchMedia("(pointer: coarse)").matches ? null : h("button", { class: "btn", onclick: () => qrFlow(p) }, "📲 Foto dal telefono"),
       )),
     cardAnagrafica(p), cardNote(p),
     S.sc.namesOnly ? h("div", { class: "card" }, h("h4", {}, "Documenti"), h("div", { class: "spinner" })) :
@@ -423,6 +429,84 @@ function attachFlow(p, files) {
         } catch (e) { toast("Errore nel caricamento: " + e.message, true); }
         done(); addLocalFiles(p, ups); saveCache(); if (route().name === "p") render(); refresh(true, true);
       } }, "Allega")]);
+}
+
+// ---------- foto (scansione di pagine) ----------
+// Rimpicciolisce la foto (quelle dell'iPhone sono molto pesanti) e la raddrizza secondo l'orientamento.
+async function shrinkPhoto(file, maxSide = 2000, quality = 0.82) {
+  let src, w, h0;
+  if (window.createImageBitmap) { src = await createImageBitmap(file, { imageOrientation: "from-image" }); w = src.width; h0 = src.height; }
+  else { src = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error("foto non leggibile")); im.src = URL.createObjectURL(file); }); w = src.naturalWidth; h0 = src.naturalHeight; }
+  const k = Math.min(1, maxSide / Math.max(w, h0));
+  const c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h0 * k);
+  c.getContext("2d").drawImage(src, 0, 0, c.width, c.height);
+  const blob = await new Promise((res) => c.toBlob(res, "image/jpeg", quality));
+  return { blob, dataUrl: c.toDataURL("image/jpeg", quality), w: c.width, h: c.height };
+}
+
+// Fotocamera: si scelgono le pagine una alla volta, poi un solo PDF oppure foto separate (scelta fatta qui).
+function scanFlow(p) {
+  const pages = [];
+  let mode = "pdf";
+  const thumbs = h("div", { class: "thumbs" });
+  const info = h("div", { class: "muted small" });
+  const save = h("button", { class: "btn primary", disabled: true }, "Salva");
+  const upd = () => {
+    thumbs.replaceChildren(...pages.map((pg, i) => h("div", { class: "thumb" }, h("img", { src: pg.dataUrl, alt: "Pagina " + (i + 1) }),
+      h("button", { class: "x", "aria-label": "Togli la pagina " + (i + 1), onclick: () => { pages.splice(i, 1); upd(); } }, "✕"))));
+    info.textContent = pages.length ? `${pages.length} ${pages.length === 1 ? "pagina" : "pagine"}` : "Nessuna foto ancora.";
+    save.disabled = !pages.length;
+  };
+  const scatta = () => {
+    const inp = h("input", { type: "file", accept: "image/*", capture: "environment", hidden: true, onchange: async () => {
+      const f = inp.files[0]; inp.remove(); if (!f) return;
+      const done = busy("Preparo la foto…");
+      try { pages.push(await shrinkPhoto(f)); upd(); } catch (e) { toast("Foto non letta: " + e.message, true); } finally { done(); }
+    } });
+    document.body.append(inp); inp.click();
+  };
+  const radio = (v, t, d) => h("label", { class: "check" }, h("input", { type: "radio", name: "scanmode", value: v, checked: v === mode, onchange: () => (mode = v) }), " " + t, h("span", { class: "muted small" }, " " + d));
+  const body = h("div", {},
+    h("div", { class: "scanmode" }, radio("pdf", "Un PDF unico", "(una pagina per foto)"), radio("foto", "Foto separate", "(un file per foto)")),
+    h("div", { class: "btnrow" }, h("button", { class: "btn", onclick: scatta }, "📷 Scatta una pagina")), info, thumbs);
+  upd();
+  const close = modal(`Foto per ${p.name}`, body, [h("button", { class: "btn", onclick: () => close() }, "Annulla"), save]);
+  save.onclick = async () => {
+    close();
+    const done = busy("Preparo i file…");
+    const ups = [];
+    try {
+      const day = todayISO().replace(/-/g, "_");
+      if (mode === "pdf") {
+        const blob = await buildPhotosPdf(pages);
+        done.set("Carico il PDF…");
+        ups.push(await S.drive.upload(p.path, sanitizeName(`${day}_Scansione.pdf`), blob, "rename"));
+      } else {
+        for (let i = 0; i < pages.length; i++) {
+          done.set(`Carico ${i + 1}/${pages.length}…`);
+          ups.push(await S.drive.upload(p.path, sanitizeName(`${day}_Foto_${i + 1}.jpg`), pages[i].blob, "rename"));
+        }
+      }
+      toast(mode === "pdf" ? "PDF salvato nella cartella del paziente" : "Foto salvate nella cartella del paziente");
+    } catch (e) { toast("Errore nel salvataggio: " + e.message, true); }
+    done(); if (ups.length) { addLocalFiles(p, ups); saveCache(); if (route().name === "p") render(); refresh(true, true); }
+  };
+}
+
+// Dal computer: un QR che apre l'app sul telefono già sulla fotocamera di questo paziente.
+// Le foto vanno su OneDrive direttamente dal telefono; il computer si aggiorna da solo.
+async function qrFlow(p) {
+  const url = location.origin + location.pathname + "#/p/" + encodeURIComponent(p.path) + "/scan";
+  const box = h("div", { class: "qrbox" }, h("div", { class: "spinner" }));
+  const body = h("div", {}, box,
+    h("p", { class: "muted small" }, "Inquadra il codice con la fotocamera dell'iPhone e apri il link: si apre l'app sulla fotocamera. Scatta, salva, e il file compare qui da solo. L'app sul telefono deve essere già stata aperta una volta con lo stesso account."));
+  const close = modal("Foto dal telefono · " + p.name, body, [h("button", { class: "btn", onclick: () => close() }, "Chiudi")]);
+  try {
+    const { default: qrcode } = await import("./vendor/qrcode.mjs");
+    const q = qrcode(0, "M"); q.addData(url); q.make();
+    box.innerHTML = q.createSvgTag({ cellSize: 6, margin: 2, scalable: true }); // SVG generato dalla libreria, senza dati dell'utente
+  } catch (e) { box.replaceChildren(h("p", { class: "warnmsg" }, "Non riesco a disegnare il codice: " + e.message)); }
+  const t = setInterval(() => { if (!document.body.contains(body)) clearInterval(t); else refresh(true, true); }, 6000);
 }
 
 // ---------- nuovo paziente ----------

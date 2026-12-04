@@ -148,3 +148,13 @@ export async function buildBmcPdf(d, bmc, profile) {
     content,
   });
 }
+
+// ---------------------------------------------------------------- foto di pagine → un solo PDF (una pagina per foto)
+export async function buildPhotosPdf(images) {
+  await ensurePdf();
+  const content = images.map((im, i) => {
+    const land = im.w > im.h;
+    return { image: im.dataUrl, fit: land ? [802, 555] : [555, 802], alignment: "center", ...(i ? { pageBreak: "before", pageOrientation: land ? "landscape" : "portrait" } : {}) };
+  });
+  return toBlob({ pageSize: "A4", pageOrientation: images[0] && images[0].w > images[0].h ? "landscape" : "portrait", pageMargins: [20, 20, 20, 20], info: { title: "Scansione" }, content });
+}
