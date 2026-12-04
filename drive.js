@@ -32,7 +32,12 @@ export class GraphDrive {
     const token = await getToken();
     const headers = { Authorization: "Bearer " + token, ...(opts.headers || {}) };
     const t0 = performance.now();
-    const res = await fetch(url, { ...opts, headers });
+    let res;
+    try { res = await fetch(url, { ...opts, headers }); }
+    catch (e) { // niente rete: errore chiaro (status 0), non un "cartella non trovata"
+      const err = new Error(navigator.onLine === false ? "Sei offline: nessuna connessione a OneDrive." : "OneDrive non raggiungibile.");
+      err.status = 0; err.network = true; throw err;
+    }
     const lbl = url.includes("$batch") ? `POST $batch (${JSON.parse(opts.body).requests.length} cartelle)` : `${opts.method || "GET"} ${url.replace("https://graph.microsoft.com/v1.0/me/drive", "").replace(/root:[^:?]*:/, "root:…:").slice(0, 60)}`;
     mark("OneDrive: " + lbl + " → " + res.status, performance.now() - t0);
     if ((res.status === 429 || res.status === 503) && retry < 4) {
@@ -68,37 +73,50 @@ export class GraphDrive {
     return out;
   }
 
-  // Elenca molte cartelle con poche richieste ($batch di Graph, 20 alla volta).
-  // Restituisce, per ogni percorso, l'elenco oppure null se la cartella non esiste / non è leggibile.
-  async listMany(paths, expand = false) {
-    const F = "id,name,size,folder,file,webUrl,lastModifiedDateTime,parentReference";
-    const SEL = "$top=200&$select=" + F + (expand ? `&$expand=children($select=${F})` : "");
-    const out = new Array(paths.length).fill(null);
+  // Elenca molte cartelle con poche richieste ($batch di Graph, 20 alla volta, tutti i gruppi in parallelo).
+  // Per ogni percorso restituisce: { items } | { missing: true } (404 vero) | { error: codice, message } (rete/5xx/limiti).
+  // Le sotto-richieste fallite si ripetono TUTTE INSIEME (mai una dopo l'altra).
+  async listMany(paths) {
+    const SEL = "$top=200&$select=id,name,size,folder,file,webUrl,lastModifiedDateTime,parentReference";
+    const out = new Array(paths.length);
+    const nexts = [];
     const chunks = [];
     for (let i = 0; i < paths.length; i += 20) chunks.push(i);
     await Promise.all(chunks.map(async (i) => {
       const chunk = paths.slice(i, i + 20);
+      let res;
       try {
-        const res = await this.json("https://graph.microsoft.com/v1.0/$batch", {
+        res = await this.json("https://graph.microsoft.com/v1.0/$batch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ requests: chunk.map((p, k) => ({ id: String(k), method: "GET", url: `/me/drive/root:/${enc(p)}:/children?${SEL}` })) }),
         });
-        for (const r of res.responses) {
-          const idx = i + Number(r.id);
-          if (r.status === 200) {
-            const items = r.body.value.map((x) => toItem(paths[idx], x));
-            let next = r.body["@odata.nextLink"];
-            while (next) { const j = await this.json(next); items.push(...j.value.map((x) => toItem(paths[idx], x))); next = j["@odata.nextLink"]; }
-            out[idx] = items;
-          } else if (r.status !== 404) {
-            out[idx] = await this.list(paths[idx]).catch(() => null); // es. limite di richieste: riprova singolarmente
-          }
-        }
       } catch (e) {
-        for (let k = 0; k < chunk.length; k++) out[i + k] = await this.list(chunk[k]).catch(() => null);
+        chunk.forEach((_, k) => { out[i + k] = { error: e.status ?? 0, message: e.message }; });
+        return;
       }
+      const retry = [];
+      for (const r of res.responses || []) {
+        const idx = i + Number(r.id);
+        if (r.status === 200) {
+          out[idx] = { items: r.body.value.map((x) => toItem(paths[idx], x)) };
+          if (r.body["@odata.nextLink"]) nexts.push([idx, r.body["@odata.nextLink"]]);
+        } else if (r.status === 404) out[idx] = { missing: true };
+        else retry.push([idx, r.status]);
+      }
+      await Promise.all(retry.map(async ([idx, status]) => {
+        try { out[idx] = { items: await this.list(paths[idx]) }; }
+        catch (e) { out[idx] = e.status === 404 ? { missing: true } : { error: e.status ?? status, message: e.message }; }
+      }));
     }));
+    // più di 200 elementi: pagine successive, tutte in parallelo
+    await Promise.all(nexts.map(async ([idx, first]) => {
+      try {
+        let next = first;
+        while (next) { const j = await this.json(next); out[idx].items.push(...j.value.map((x) => toItem(paths[idx], x))); next = j["@odata.nextLink"]; }
+      } catch (e) { out[idx] = { error: e.status ?? 0, message: e.message }; }
+    }));
+    for (let k = 0; k < paths.length; k++) if (!out[k]) out[k] = { error: 0, message: "nessuna risposta" };
     return out;
   }
 
@@ -191,8 +209,12 @@ export class GraphDrive {
   async writeJson(path, obj) {
     const parts = path.split("/");
     const name = parts.pop();
-    await this.ensureFolder(parts.join("/"));
-    return this.upload(parts.join("/"), name, new Blob([JSON.stringify(obj, null, 1)], { type: "application/json" }), "replace");
+    const dir = parts.join("/");
+    const blob = new Blob([JSON.stringify(obj, null, 1)], { type: "application/json" });
+    try { return await this.upload(dir, name, blob, "replace"); }
+    catch (e) { if (e.status !== 404) throw e; }
+    await this.ensureFolder(dir);
+    return this.upload(dir, name, blob, "replace");
   }
 
   // Contenuto del file come Blob (per mostrarlo nel browser invece di scaricarlo)
@@ -274,13 +296,10 @@ export class DemoDrive {
     }
     return out;
   }
-  async listMany(paths, expand = false) {
-    return Promise.all(paths.map(async (p) => {
-      if (!(p === this.root || this.nodes.has(p))) return null;
-      const items = await this.list(p);
-      if (expand) for (const it of items) if (it.isFolder) it.children = await this.list(it.path);
-      return items;
-    }));
+  async listMany(paths) {
+    const slow = Number(new URLSearchParams(location.search).get("slow")) || 0; // prova: simula la rete lenta (ms per richiesta)
+    if (slow) await new Promise((r) => setTimeout(r, slow));
+    return Promise.all(paths.map(async (p) => ((p === this.root || this.nodes.has(p)) ? { items: await this.list(p) } : { missing: true })));
   }
   async stat(path) {
     const n = this.nodes.get(path);
@@ -305,6 +324,10 @@ export class DemoDrive {
   async move(path, destFolder, newName) {
     const n = this.nodes.get(path);
     const name = this.unique(destFolder, newName || path.split("/").pop());
+    if (n.isFolder) { // sposta anche tutto il contenuto
+      const pre = path + "/", target = join(destFolder, name);
+      for (const [k, v] of [...this.nodes]) if (k.startsWith(pre)) { this.nodes.delete(k); this.nodes.set(target + "/" + k.slice(pre.length), v); }
+    }
     this.nodes.delete(path);
     this.put(join(destFolder, name), n.isFolder, n.size, n.modified, n.blob);
     return this.stat(join(destFolder, name));

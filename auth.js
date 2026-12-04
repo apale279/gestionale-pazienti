@@ -4,6 +4,7 @@ import { timed } from "./perf.js";
 
 const SCOPES = ["Files.ReadWrite"];
 let pca = null;
+let tok = null, inflight = null;
 
 export function getClientId() {
   try { return CONFIG.clientId || localStorage.getItem("gp_clientId") || ""; } catch { return CONFIG.clientId || ""; }
@@ -22,6 +23,7 @@ export async function initAuth() {
       redirectUri: location.origin + location.pathname.replace(/[^/]*$/, ""),
       navigateToLoginRequestUrl: false,
     },
+    system: { iframeHashTimeout: 6000 }, // rinnovo silenzioso: se non risponde in 6 s si passa al login (prima 10 s)
     cache: { cacheLocation: "localStorage" },
   });
   await timed("accesso: inizializzazione", () => pca.initialize());
@@ -45,19 +47,27 @@ export async function logout() {
 }
 
 export async function getToken() {
-  const account = pca.getActiveAccount();
-  try {
-    const r = await timed("accesso: token", () => pca.acquireTokenSilent({ scopes: SCOPES, account }));
-    return r.accessToken;
-  } catch (e) {
-    // Si va alla pagina di login Microsoft solo se serve davvero un nuovo accesso.
-    // Senza rete NON si deve uscire dall'app (il browser mostrerebbe una pagina d'errore).
-    const needsLogin = (msal.InteractionRequiredAuthError && e instanceof msal.InteractionRequiredAuthError)
-      || /interaction_required|login_required|consent_required|no_tokens_found|invalid_grant/i.test(String((e && (e.errorCode || e.message)) || ""));
-    if (needsLogin) {
-      await pca.acquireTokenRedirect({ scopes: SCOPES, account });
-      throw new Error("Rinnovo accesso in corso…");
+  // Un solo rinnovo alla volta (più richieste contemporanee all'avvio condividono lo stesso) e token tenuto in memoria.
+  if (tok && Date.now() < tok.exp - 120000) return tok.val;
+  if (inflight) return inflight;
+  inflight = (async () => {
+    const account = pca.getActiveAccount();
+    try {
+      const r = await timed("accesso: token", () => pca.acquireTokenSilent({ scopes: SCOPES, account }));
+      tok = { val: r.accessToken, exp: r.expiresOn ? new Date(r.expiresOn).getTime() : Date.now() + 600000 };
+      return r.accessToken;
+    } catch (e) {
+      // Si va al login Microsoft solo se serve davvero un nuovo accesso (anche per il timeout del rinnovo silenzioso).
+      // Senza rete NON si esce dall'app: il browser mostrerebbe una pagina d'errore.
+      const text = String((e && (e.errorCode || e.message)) || "");
+      const needsLogin = (window.msal && msal.InteractionRequiredAuthError && e instanceof msal.InteractionRequiredAuthError)
+        || /interaction_required|login_required|consent_required|no_tokens_found|invalid_grant|monitor_window_timeout|timed_out|no_account/i.test(text);
+      if (needsLogin && navigator.onLine !== false) {
+        await pca.acquireTokenRedirect({ scopes: SCOPES, account });
+        throw new Error("Rinnovo accesso in corso…");
+      }
+      throw new Error(navigator.onLine === false ? "Sei offline: nessuna connessione a OneDrive." : "Connessione a Microsoft non riuscita. Riprova tra poco.");
     }
-    throw new Error(navigator.onLine === false ? "Sei offline: nessuna connessione a OneDrive." : "Connessione a Microsoft non riuscita. Riprova tra poco.");
-  }
+  })().finally(() => { inflight = null; });
+  return inflight;
 }

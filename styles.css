@@ -129,3 +129,13 @@ input[type=color] { height: 44px; padding: 4px; }
 .phead { position: sticky; top: 62px; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: -16px -16px 12px; padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); }
 .pheadname { font-weight: 700; font-size: 17px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 899px) { .phead { margin: -12px -12px 10px; padding: 8px 12px; top: 58px; } }
+
+/* Due elenchi separati: Studio e BMC */
+.tabs { display: flex; gap: 6px; padding: 0 12px 8px; }
+.tab { flex: 1; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font: inherit; font-weight: 600; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.tab.on { color: var(--accent-text); background: var(--accent); border-color: var(--accent); }
+.tabn { font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 99px; background: rgba(127,127,127,.22); }
+.tab.on .tabn { background: rgba(255,255,255,.28); }
+.banner.quiet { background: var(--bg); color: var(--text); font-weight: 500; }
+.otherhit { margin: 8px 12px; }
+.card.subtle .btn { margin: 0 6px 6px 0; }

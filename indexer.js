@@ -36,87 +36,57 @@ function words(filename) {
 const titleCase = (s) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
 
 // ---------------------------------------------------------------------------
-// Legge tutte le cartelle-paziente. Le liste arrivano già con il contenuto di un livello in più ($expand),
-// così bastano pochi passaggi in sequenza invece di uno per ogni cartella.
-async function collectAll(drive, roots, onProgress) {
+// Lettura dell'archivio in pochi passaggi: (1) cartelle principali, (2) cartelle dei pazienti, (3) eventuali sottocartelle.
+// Ogni passaggio legge TUTTE le sue cartelle insieme. Esiti di rete/server NON sono mai scambiati per "cartella mancante".
+function readError(r, what) {
+  const e = new Error(r && r.error === 0 ? (r.message || "OneDrive non raggiungibile.") : `OneDrive non ha risposto (codice ${(r && r.error) || "?"}) leggendo ${what}.`);
+  e.status = (r && r.error) || 0;
+  return e;
+}
+
+async function collectAll(drive, roots, onProgress, onLevel) {
   const result = new Map(roots.map((r) => [r.path, []]));
-  let frontier = roots.map((r) => ({ root: r.path, path: r.path, sub: "", depth: 0, items: r.items || null }));
-  let known = frontier.length, done = 0;
+  const failed = new Set(); // radici (cartelle-paziente) con almeno una lettura fallita
+  let frontier = roots.map((r) => ({ root: r.path, path: r.path, sub: "", depth: 0 }));
+  let done = 0, total = frontier.length;
   while (frontier.length) {
-    const need = frontier.filter((f) => !f.items);
-    if (need.length) {
-      const lists = await drive.listMany(need.map((f) => f.path), true);
-      need.forEach((f, i) => { f.items = lists[i] || []; });
-    }
+    const lists = await drive.listMany(frontier.map((f) => f.path));
     const next = [];
-    for (const fr of frontier) {
-      for (const x of fr.items) {
+    frontier.forEach((fr, i) => {
+      const r = lists[i];
+      if (!r || !r.items) { if (!(r && r.missing)) failed.add(fr.root); return; }
+      for (const x of r.items) {
         if (x.isFolder) {
-          if (fr.depth < 4 && !/^[.]/.test(x.name)) next.push({ root: fr.root, path: x.path, sub: join(fr.sub, x.name), depth: fr.depth + 1, items: x.children && !x.childrenTruncated ? x.children : null });
+          if (fr.depth < 4 && !/^[.]/.test(x.name)) next.push({ root: fr.root, path: x.path, sub: join(fr.sub, x.name), depth: fr.depth + 1 });
         } else if (x.name !== ".paziente.json") {
           result.get(fr.root).push({ ...x, sub: fr.sub, date: fileDate(x.name, x.modified) });
         }
       }
-    }
-    done += frontier.length; known += next.length;
-    onProgress(done, known);
+    });
+    done += frontier.length; total += next.length;
+    onProgress(done, total);
     frontier = next;
+    onLevel(result, failed, frontier.length > 0);
   }
-  return result;
+  return { result, failed };
 }
 
-export async function scan(drive, cfg, onProgress = () => {}) {
-  const root = cfg.rootPath;
-  const hidden = new Set([...(cfg.ignoredFolders || []), ...(cfg.hiddenFolders || [])].map((s) => s.toLowerCase()));
-  const containers = new Set((cfg.extraPatientContainers || []).map((s) => s.toLowerCase()));
+const byDate = (a, b) => (b.date || "").localeCompare(a.date || "");
+const byName = (a, b) => a.name.localeCompare(b.name, "it");
 
-  const [top, bmcTop] = await drive.listMany([root, cfg.bmcPath].filter(Boolean), true);
-  if (!top) { const e = new Error("Cartella non trovata: " + root); e.status = 404; throw e; }
-
-  const contItems = top.filter((it) => it.isFolder && containers.has(it.name.toLowerCase()));
-  const contLists = contItems.length ? await drive.listMany(contItems.map((c) => c.path), true) : [];
-
-  const patientFolders = []; // {name, path, container, items}
-  const loose = [];
-  for (const it of top) {
-    const ln = it.name.toLowerCase();
-    if (it.isFolder) {
-      if (containers.has(ln)) {
-        for (const sub of contLists[contItems.indexOf(it)] || []) {
-          if (sub.isFolder) { if (!hidden.has(sub.name.toLowerCase())) patientFolders.push({ name: sub.name, path: sub.path, container: it.name, items: sub.children && !sub.childrenTruncated ? sub.children : null }); }
-          else loose.push({ ...sub, container: it.name });
-        }
-      } else if (!/^[._]/.test(it.name) && !hidden.has(ln)) {
-        patientFolders.push({ name: it.name, path: it.path, container: "", items: it.children && !it.childrenTruncated ? it.children : null });
-      }
-    } else {
-      loose.push({ ...it, container: "" });
-    }
-  }
-  // Pazienti BMC: una sottocartella per paziente (i file sciolti nella cartella BMC, es. contratti, si ignorano)
-  const bmcFolders = (bmcTop || []).filter((x) => x.isFolder && !/^[._]/.test(x.name) && !hidden.has(x.name.toLowerCase()))
-    .map((x) => ({ ...x, items: x.children && !x.childrenTruncated ? x.children : null }));
-
-  const files = await collectAll(drive, [...patientFolders, ...bmcFolders], onProgress);
-
-  // Unisce cartelle con lo stesso nome (es. una in radice e una in .Pazienti)
+function assemble(patientFolders, bmcFolders, files, failed, loose, bmcLoose, flags) {
   const byKey = new Map();
   for (const pf of patientFolders) {
-    const k = norm(pf.name), fl = files.get(pf.path);
+    const k = norm(pf.name), fl = files.get(pf.path) || [];
     const ex = byKey.get(k);
-    if (!ex) byKey.set(k, { name: pf.name, path: pf.path, folders: [pf.path], files: fl, group: "" });
-    else { ex.folders.push(pf.path); ex.files.push(...fl); if (pf.container === "") { ex.path = pf.path; ex.name = pf.name; } }
+    if (!ex) byKey.set(k, { name: pf.name, path: pf.path, folders: [pf.path], files: fl.slice(), group: "", loadError: failed.has(pf.path) });
+    else { ex.folders.push(pf.path); ex.files.push(...fl); ex.loadError = ex.loadError || failed.has(pf.path); if (pf.container === "") { ex.path = pf.path; ex.name = pf.name; } }
   }
-  const byDate = (a, b) => (b.date || "").localeCompare(a.date || "");
-  const patients = [...byKey.values()].map((p) => {
-    p.files.sort(byDate);
-    p.lastDate = p.files.length ? p.files[0].date : "";
-    return p;
-  }).sort((a, b) => a.name.localeCompare(b.name, "it"));
+  const patients = [...byKey.values()].map((p) => { p.files.sort(byDate); p.lastDate = p.files.length ? p.files[0].date : ""; return p; }).sort(byName);
   const bmc = bmcFolders.map((f) => {
-    const fl = files.get(f.path).sort(byDate);
-    return { name: f.name, path: f.path, folders: [f.path], files: fl, group: "BMC", lastDate: fl.length ? fl[0].date : "" };
-  }).sort((a, b) => a.name.localeCompare(b.name, "it"));
+    const fl = (files.get(f.path) || []).slice().sort(byDate);
+    return { name: f.name, path: f.path, folders: [f.path], files: fl, group: "BMC", lastDate: fl.length ? fl[0].date : "", loadError: failed.has(f.path) };
+  }).sort(byName);
 
   // Classifica i file sciolti: modelli (carta intestata, template…) oppure candidati ai pazienti
   const models = [], candidates = [];
@@ -125,7 +95,59 @@ export async function scan(drive, cfg, onProgress = () => {}) {
     if (looksModel && !matchPatient(f.name, patients)) models.push(f);
     else candidates.push(f);
   }
-  return { patients, bmc, models, loose: candidates };
+  return { patients, bmc, models, loose: candidates, bmcLoose, incomplete: failed.size > 0, bmcFailed: failed.has("bmc"), ...flags };
+}
+
+// onPartial: richiamato quando l'elenco è già utilizzabile ma non completo (prima i nomi, poi i file di primo livello).
+export async function scan(drive, cfg, onProgress = () => {}, onPartial = () => {}) {
+  const root = cfg.rootPath;
+  const hidden = new Set([...(cfg.ignoredFolders || []), ...(cfg.hiddenFolders || [])].map((s) => s.toLowerCase()));
+  const containers = cfg.extraPatientContainers || [];
+  const containerSet = new Set(containers.map((s) => s.toLowerCase()));
+
+  // Passaggio 1: tutte le cartelle principali insieme (anche .Pazienti: il nome è già noto)
+  const roots = [root, ...containers.map((c) => join(root, c)), ...(cfg.bmcPath ? [cfg.bmcPath] : [])];
+  const lists = await drive.listMany(roots);
+  const top = lists[0];
+  if (!top.items) {
+    if (top.missing) { const e = new Error("Cartella non trovata: " + root); e.status = 404; throw e; }
+    throw readError(top, "la cartella dei pazienti");
+  }
+  const failedTop = new Set();
+  const patientFolders = []; // {name, path, container}
+  const loose = [];
+  for (const it of top.items) {
+    const ln = it.name.toLowerCase();
+    if (it.isFolder) {
+      if (containerSet.has(ln)) continue; // letta sotto
+      if (!/^[._]/.test(it.name) && !hidden.has(ln)) patientFolders.push({ name: it.name, path: it.path, container: "" });
+    } else loose.push({ ...it, container: "" });
+  }
+  containers.forEach((c, i) => {
+    const r = lists[1 + i];
+    if (!r || !r.items) { if (!(r && r.missing)) failedTop.add("container"); return; }
+    for (const sub of r.items) {
+      if (sub.isFolder) { if (!hidden.has(sub.name.toLowerCase())) patientFolders.push({ name: sub.name, path: sub.path, container: c }); }
+      else loose.push({ ...sub, container: c });
+    }
+  });
+  let bmcFolders = [], bmcLoose = [];
+  if (cfg.bmcPath) {
+    const r = lists[lists.length - 1];
+    if (r && r.items) {
+      bmcFolders = r.items.filter((x) => x.isFolder && !/^[._]/.test(x.name) && !hidden.has(x.name.toLowerCase()));
+      bmcLoose = r.items.filter((x) => !x.isFolder); // contratti, modelli…: visibili ma non sono pazienti
+    } else if (!(r && r.missing)) failedTop.add("bmc");
+  }
+
+  // L'elenco dei NOMI è già pronto: lo si mostra subito (i conteggi dei documenti arrivano dopo)
+  onPartial(assemble(patientFolders, bmcFolders, new Map(), failedTop, loose, bmcLoose, { partial: true, namesOnly: true }));
+
+  // Passaggio 2 e 3: file di tutti i pazienti, poi sottocartelle, ogni livello in un'unica richiesta cumulativa
+  const { result, failed } = await collectAll(drive, [...patientFolders, ...bmcFolders], onProgress, (res, failedNow, more) => {
+    if (more) onPartial(assemble(patientFolders, bmcFolders, res, new Set([...failedTop, ...failedNow]), loose, bmcLoose, { partial: true }));
+  });
+  return assemble(patientFolders, bmcFolders, result, new Set([...failedTop, ...failed]), loose, bmcLoose, {});
 }
 
 // ---------------------------------------------------------------------------

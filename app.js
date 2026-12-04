@@ -2,7 +2,7 @@ import { CONFIG } from "./config.js";
 import { mark, timed, report } from "./perf.js";
 import { initAuth, login, logout, getClientId, saveClientId } from "./auth.js";
 import { GraphDrive, DemoDrive } from "./drive.js";
-import { scan, buildPlan, applyPlan, sanitizeName, extOf, stripExt } from "./indexer.js";
+import { scan, buildPlan, applyPlan, sanitizeName, extOf, stripExt, fileDate } from "./indexer.js";
 import { buildPdf, buildBmcPdf } from "./pdfgen.js";
 import { DEFAULT_BMC, EMPTY_BMC_DOC, buildBmcDocx, bmcFileName, bmcHtml, printHtml } from "./bmcdoc.js";
 import { buildDocx, docFileName, previewHtml, itDate, todayISO, EMPTY_PROFILE, DEFAULT_LAYOUT, FONTS, mergeLayout } from "./docgen.js";
@@ -54,64 +54,112 @@ const icon = (n) => ({ pdf: "📕", docx: "📝", doc: "📝", dotx: "📋", xls
 const fmtSize = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB");
 
 // ---------- stato ----------
-const S = { drive: null, st: { profile: { ...EMPTY_PROFILE }, layout: mergeLayout(), hiddenFolders: [] }, bmc: { ...DEFAULT_BMC }, meta: {}, filter: "all", sc: null, q: "", account: "" };
+const S = { drive: null, st: { profile: { ...EMPTY_PROFILE }, layout: mergeLayout(), hiddenFolders: [] }, bmc: { ...DEFAULT_BMC }, meta: {}, sc: null, raw: null, good: null, stErr: "", bmcErr: "", q: "", account: "",
+  tab: (() => { try { return localStorage.getItem("gp_tab") === "bmc" ? "bmc" : "studio"; } catch { return "studio"; } })() };
 const settingsPath = () => join(CONFIG.rootPath, CONFIG.appFolder, "impostazioni.json");
 // La scansione non dipende dalle impostazioni: le cartelle nascoste si tolgono dopo (così si parte subito, in parallelo).
 const scanCfg = () => ({ ...CONFIG, hiddenFolders: [] });
-function applyHidden(sc) {
+// Le cartelle nascoste si ricordano per PERCORSO intero: un paziente Studio e uno BMC con lo stesso nome non si confondono.
+// Le voci vecchie (solo il nome) valgono soltanto per lo Studio.
+function isHiddenPatient(p) {
   const hid = new Set(S.st.hiddenFolders.map((x) => x.toLowerCase()));
-  if (!hid.size) return sc;
-  const keep = (p) => !p.folders.some((f) => hid.has(f.split("/").pop().toLowerCase()));
-  return { ...sc, patients: sc.patients.filter(keep), bmc: sc.bmc.filter(keep) };
+  if (!hid.size) return false;
+  return p.folders.some((f) => hid.has(f.toLowerCase()) || (p.group !== "BMC" && hid.has(f.split("/").pop().toLowerCase())));
+}
+function applyHidden(sc) {
+  if (!S.st.hiddenFolders.length) return sc;
+  return { ...sc, patients: sc.patients.filter((p) => !isHiddenPatient(p)), bmc: sc.bmc.filter((p) => !isHiddenPatient(p)) };
 }
 const allPatients = () => (S.sc ? [...S.sc.patients, ...S.sc.bmc] : []);
 const patientByKey = (k) => allPatients().find((p) => p.path === k);
+const byNameIt = (a, b) => a.name.localeCompare(b.name, "it");
+
+// Aggiornamenti locali immediati (l'utente non aspetta la rilettura di OneDrive, che avviene poi in background)
+function patchScan(fn) { if (S.raw) fn(S.raw); if (S.sc && S.sc !== S.raw) fn(S.sc); }
+function addLocalFiles(p, items) {
+  for (const it of items.filter(Boolean)) p.files.push({ ...it, sub: "", date: fileDate(it.name, it.modified) });
+  p.files.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  p.lastDate = p.files.length ? p.files[0].date : "";
+}
+function addLocalPatient(isBmc, name, path) {
+  const np = { name, path, folders: [path], files: [], group: isBmc ? "BMC" : "", lastDate: "", loadError: false };
+  patchScan((sc) => { const list = isBmc ? sc.bmc : sc.patients; if (!list.some((x) => x.path === path)) { list.push(np); list.sort(byNameIt); } });
+  return np;
+}
+function afterSave(p, items) { addLocalFiles(p, items); saveCache(); refresh(true, true); }
 
 async function loadSettings() {
   try {
     const j = await S.drive.readJson(settingsPath());
     if (j) S.st = { profile: { ...EMPTY_PROFILE, ...(j.profile || {}) }, layout: mergeLayout(j.layout), hiddenFolders: j.hiddenFolders || [] };
-  } catch (e) { console.warn("impostazioni", e); }
+    S.stErr = "";
+  } catch (e) { S.stErr = e.message || "errore"; console.warn("impostazioni", e); }
 }
-const saveSettings = () => S.drive.writeJson(settingsPath(), S.st);
+// Non si salva MAI se la lettura è fallita o non è finita: si cancellerebbero firma, timbro e logo.
+async function saveSettings(mutate) {
+  if (S.stP) await S.stP;
+  if (S.stErr) { loadSettings(); throw new Error("le impostazioni non sono state lette (" + S.stErr + "). Per non perdere firma e timbro non salvo: ricarica la pagina e riprova."); }
+  if (mutate) mutate(S.st);
+  await S.drive.writeJson(settingsPath(), S.st);
+}
 
 // Copia dell'elenco salvata su questo dispositivo: l'app parte subito da qui e poi si aggiorna da OneDrive.
+// Si salva solo una lettura COMPLETA: una lettura parziale non deve mai sostituire la copia buona.
 const cacheKey = () => "gp_index_v1_" + (S.account || "x");
 function saveCache() {
-  if (S.drive.isDemo) return;
-  try { localStorage.setItem(cacheKey(), JSON.stringify({ t: Date.now(), sc: S.sc })); } catch {}
+  if (S.drive.isDemo || !S.raw || S.raw.incomplete || S.raw.partial) return;
+  try { localStorage.setItem(cacheKey(), JSON.stringify({ t: Date.now(), sc: S.raw })); }
+  catch (e) { mark("copia salvata NON scritta: " + (e && e.name)); }
 }
 function loadCache() {
   try {
     const j = JSON.parse(localStorage.getItem(cacheKey()));
-    return j && j.sc && Array.isArray(j.sc.patients) && Array.isArray(j.sc.bmc) ? j.sc : null;
+    return j && j.sc && Array.isArray(j.sc.patients) && Array.isArray(j.sc.bmc) && !j.sc.partial ? j.sc : null;
   } catch { return null; }
 }
 function clearCaches() {
   try { Object.keys(localStorage).filter((k) => k.startsWith("gp_index_v1_")).forEach((k) => localStorage.removeItem(k)); } catch {}
 }
 function setSync(t) { const el = $("#sync"); if (el) el.textContent = t; }
+const fmtS = (ms) => (ms / 1000).toFixed(1).replace(".", ",") + " s";
+
+// Se qualche cartella non si è letta, per quei pazienti si tengono i dati dell'ultima lettura buona (mai "0 documenti" falsi).
+function mergeKeep(good, sc) {
+  if (!good || !sc.incomplete) return sc;
+  const old = new Map([...good.patients, ...good.bmc].map((p) => [p.path, p]));
+  const fix = (list) => list.map((p) => (p.loadError && old.has(p.path) ? { ...old.get(p.path), loadError: true } : p));
+  return { ...sc, patients: fix(sc.patients), bmc: sc.bmcFailed ? good.bmc : fix(sc.bmc) };
+}
 
 // silent: senza schermata di attesa. soft: aggiorna solo l'elenco a sinistra (non tocca ciò che stai scrivendo).
 async function refresh(silent = false, soft = false) {
   const done = silent ? null : busy("Leggo la cartella pazienti…");
   setSync("↻ aggiornamento…");
+  const t0 = performance.now();
   try {
-    const sc = await timed("elenco: lettura cartelle", () => scan(S.drive, scanCfg(), (i, n) => done && done.set(`Leggo la cartella pazienti… ${i}/${n}`)));
-    S.raw = sc;
-    S.sc = applyHidden(sc);
-    saveCache();
-    setSync("Aggiornato alle " + new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }));
+    let sc = await timed("elenco: lettura cartelle", () => scan(S.drive, scanCfg(), (i, n) => done && done.set(`Leggo la cartella pazienti… ${i}/${n}`), (part) => {
+      if (S.sc && !S.sc.partial) return; // c'è già un elenco completo da mostrare: non lo si sostituisce con uno parziale
+      const first = !S.sc, wasNames = S.sc && S.sc.namesOnly;
+      S.raw = part; S.sc = applyHidden(part);
+      if (S.tFirst == null) { S.tFirst = performance.now(); mark("elenco visibile (solo nomi)"); }
+      first || wasNames ? render() : renderList();
+    }));
+    sc = mergeKeep(S.good, sc);
+    S.raw = sc; S.sc = applyHidden(sc);
+    if (!sc.incomplete) { S.good = sc; saveCache(); }
+    const hhmm = new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+    const boot = S.bootInfo ? "" : (S.bootInfo = ` · visibile in ${fmtS(S.tFirst || performance.now())}, completo in ${fmtS(performance.now())}`);
+    setSync(sc.incomplete ? "⚠︎ Alcune cartelle non sono state lette: riprova con ⟳" : `Aggiornato alle ${hhmm} (${fmtS(performance.now() - t0)})${boot}`);
   } catch (e) {
     console.error(e);
-    if (soft && S.sc) { setSync("Non aggiornato: mostro i dati salvati"); return; }
+    if (S.sc) { setSync("⚠︎ Non aggiornato: " + e.message); if (!soft) toast(e.message, true); return; } // si tengono i dati già mostrati
     showFatal(e);
     return;
   } finally { done && done(); }
   soft ? renderList() : render();
 }
 
-// ---------- shell ----------
+// ---------- shell ----------// ---------- shell ----------
 function buildShell() {
   const root = $("#app");
   root.replaceChildren(...[
@@ -119,11 +167,11 @@ function buildShell() {
       h("button", { class: "iconbtn back", title: "Indietro", onclick: () => (location.hash = "#/") }, "‹"),
       h("a", { class: "brand", href: "#/" }, "Pazienti"),
       h("span", { class: "spacer" }),
-      h("button", { class: "iconbtn", title: "Aggiorna", onclick: () => refresh() }, "⟳"),
+      h("button", { class: "iconbtn", title: "Aggiorna", onclick: () => refresh(true) }, "⟳"),
       h("a", { class: "iconbtn", title: "Layout referti", href: "#/layout" }, "✎"),
       h("a", { class: "iconbtn", title: "Impostazioni", href: "#/impostazioni" }, "⚙︎")),
     S.drive.isDemo ? h("div", { class: "demo" }, "Modalità demo: dati inventati, nulla viene salvato su OneDrive. ", h("a", { href: location.pathname }, "Esci dalla demo")) : null,
-    h("div", { class: "cols" }, h("aside", { id: "list" }), h("main", { id: "detail" })),
+    h("div", { class: "cols" }, h("aside", { id: "list" }, h("div", { class: "spinner pad" }), h("p", { class: "muted small pad" }, "Leggo i pazienti…")), h("main", { id: "detail" })),
   ].filter(Boolean));
 }
 
@@ -152,48 +200,68 @@ function render() {
   else if (r.name === "layout") d.append(viewLayout());
   else if (r.name === "paziente") d.append(viewNewPatient(r.arg === "bmc"));
   else if (r.name === "bmc") d.append(viewBmcDoc(r.arg));
+  else if (r.name === "bmcfiles") d.append(viewBmcFiles());
   else d.append(viewHome());
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", render);
 
 // ---------- elenco ----------
+const setTab = (t) => { S.tab = t; try { localStorage.setItem("gp_tab", t); } catch {} };
+const hasMatch = (p, q) => !q || norm(p.name).includes(q) || p.files.some((f) => norm(f.name).includes(q));
+
 function renderList() {
   const list = $("#list");
   const r = route();
-  if (!list.firstChild) {
-    list.append(
+  if (!$("#q")) { // prima volta: si costruisce la struttura dell'elenco
+    list.replaceChildren(
       h("div", { class: "searchrow" },
         h("input", { id: "q", type: "search", placeholder: "Cerca paziente o documento…", autocomplete: "off", value: S.q, oninput: (e) => { S.q = e.target.value; renderItems(); } }),
-        h("a", { class: "btn primary", href: "#/paziente" }, "+ Nuovo"),
-        h("a", { class: "btn", href: "#/paziente/bmc", title: "Nuovo paziente BMC" }, "+ BMC")),
-      h("div", { id: "chips", class: "chips" }), h("div", { id: "sync", class: "sync" }), h("div", { id: "banner" }), h("div", { id: "items" }));
+        h("a", { id: "newbtn", class: "btn primary", href: "#/paziente" }, "+ Nuovo")),
+      h("div", { id: "chips", class: "tabs" }), h("div", { id: "sync", class: "sync" }), h("div", { id: "banner" }), h("div", { id: "items" }));
   }
   const nl = S.sc.loose.length;
   $("#banner").replaceChildren(nl ? h("a", { class: "banner", href: "#/riordina" }, `⚠︎ ${nl} file sciolti da sistemare ›`) : "");
   renderItems(r.name === "p" ? r.arg : null);
 }
+// Due elenchi separati: pazienti dello Studio e pazienti BMC (cartelle diverse, schede diverse).
 function renderItems(active) {
   if (active === undefined) { const r = route(); active = r.name === "p" ? r.arg : null; }
+  if (active) { const ap = patientByKey(active); if (ap) { const t = ap.group === "BMC" ? "bmc" : "studio"; if (t !== S.tab) setTab(t); } }
   const q = norm(S.q.trim());
-  $("#chips").replaceChildren(...[["all", "Tutti"], ["studio", "Studio"], ["bmc", "BMC"]].map(([v, t]) =>
-    h("button", { class: "chip" + (S.filter === v ? " on" : ""), onclick: () => { S.filter = v; renderItems(); } }, t)));
-  const pool = S.filter === "studio" ? S.sc.patients : S.filter === "bmc" ? S.sc.bmc : allPatients().sort((a, b) => a.name.localeCompare(b.name, "it"));
-  const ps = pool.filter((p) => !q || norm(p.name).includes(q) || p.files.some((f) => norm(f.name).includes(q)));
+  const lists = { studio: S.sc.patients, bmc: S.sc.bmc };
+  const label = { studio: "Studio", bmc: "BMC" };
+  $("#chips").replaceChildren(...["studio", "bmc"].map((t) =>
+    h("button", { class: "tab" + (S.tab === t ? " on" : ""), onclick: () => { setTab(t); renderItems(); } }, label[t], h("span", { class: "tabn" }, String(lists[t].length)))));
+  const nb = $("#newbtn");
+  nb.setAttribute("href", S.tab === "bmc" ? "#/paziente/bmc" : "#/paziente");
+  nb.textContent = S.tab === "bmc" ? "+ Nuovo BMC" : "+ Nuovo";
+  const ps = lists[S.tab].filter((p) => hasMatch(p, q));
+  const otherTab = S.tab === "bmc" ? "studio" : "bmc";
+  const other = q ? lists[otherTab].filter((p) => hasMatch(p, q)).length : 0;
+  const nLoose = S.tab === "bmc" && S.sc.bmcLoose ? S.sc.bmcLoose.length : 0;
+  const meta = (p) => (p.loadError ? "⚠︎ cartella non letta" : S.sc.namesOnly ? "…" : `${p.files.length} ${p.files.length === 1 ? "documento" : "documenti"}${p.lastDate ? " · ultimo " + itDate(p.lastDate) : ""}`);
   $("#items").replaceChildren(...[
+    nLoose ? h("a", { class: "banner quiet", href: "#/bmcfiles" }, `📄 ${nLoose} file nella cartella BMC ›`) : null,
     ...ps.map((p) => h("a", { class: "pitem" + (p.path === active ? " active" : ""), href: "#/p/" + encodeURIComponent(p.path) },
-      h("div", { class: "pname" }, p.name, p.group === "BMC" ? h("span", { class: "badge" }, "BMC") : null),
-      h("div", { class: "pmeta" }, `${p.files.length} ${p.files.length === 1 ? "documento" : "documenti"}${p.lastDate ? " · ultimo " + itDate(p.lastDate) : ""}`))),
-    ps.length ? null : h("p", { class: "muted pad" }, q ? "Nessun risultato." : "Nessun paziente."),
+      h("div", { class: "pname" }, p.name),
+      h("div", { class: "pmeta" }, meta(p)))),
+    ps.length ? null : h("p", { class: "muted pad" }, q ? "Nessun risultato in questo elenco." : S.tab === "bmc" ? "Nessun paziente BMC. Usa “+ Nuovo BMC”." : "Nessun paziente."),
+    other ? h("button", { class: "btn small otherhit", onclick: () => { setTab(otherTab); renderItems(); } }, `${other} ${other === 1 ? "risultato" : "risultati"} in ${label[otherTab]} ›`) : null,
   ].filter(Boolean));
 }
 
-// ---------- home (desktop, nessun paziente selezionato) ----------
+function viewBmcFiles() {
+  const fl = S.sc.bmcLoose || [];
+  return h("section", {}, h("div", { class: "card" }, h("h2", {}, "File nella cartella BMC"),
+    h("p", { class: "muted" }, "Documenti che stanno direttamente nella cartella BMC (contratti, modelli…): non appartengono a un paziente."),
+    fl.length ? h("ul", { class: "files" }, fl.map((f) => fileRow(f))) : h("p", { class: "muted" }, "Nessuno.")));
+}// ---------- home (desktop, nessun paziente selezionato) ----------
 function viewHome() {
   const n = allPatients().reduce((a, p) => a + p.files.length, 0);
   return h("section", { class: "card homecard" },
     h("h2", {}, "Gestionale pazienti"),
-    h("p", {}, `${allPatients().length} pazienti (${S.sc.bmc.length} BMC) · ${n} documenti indicizzati.`),
+    h("p", {}, `${S.sc.patients.length} pazienti dello Studio · ${S.sc.bmc.length} pazienti BMC · ${n} documenti.`),
     h("p", { class: "muted" }, "Seleziona un paziente dall'elenco, oppure creane uno nuovo."),
     h("div", { class: "btnrow wrap", style: "justify-content:center" }, h("a", { class: "btn primary", href: "#/paziente" }, "+ Nuovo paziente"), h("a", { class: "btn", href: "#/paziente/bmc" }, "+ Nuovo paziente BMC")));
 }
@@ -253,7 +321,7 @@ function viewPatient(key) {
   return h("section", {},
     h("div", { class: "phead" }, h("div", { class: "pheadname" }, p.name, p.group === "BMC" ? h("span", { class: "badge" }, "BMC") : null), folderBtn),
     h("div", { class: "card" },
-      h("p", { class: "muted" }, `${p.files.length} documenti`),
+      h("p", { class: "muted" }, S.sc.namesOnly ? "Carico i documenti…" : `${p.files.length} documenti`),
       h("div", { class: "btnrow wrap" },
         p.group === "BMC" ? h("a", { class: "btn primary", href: "#/bmc/" + pk }, "📋 Nuovo referto BMC") : null,
         h("a", { class: p.group === "BMC" ? "btn" : "btn primary", href: "#/nuovo/" + pk }, "📝 Nuovo documento"),
@@ -261,22 +329,53 @@ function viewPatient(key) {
         h("button", { class: "btn", onclick: () => pick(true) }, "📷 Scatta foto"),
       )),
     cardAnagrafica(p), cardNote(p),
+    S.sc.namesOnly ? h("div", { class: "card" }, h("h4", {}, "Documenti"), h("div", { class: "spinner" })) :
+    p.loadError ? h("div", { class: "card" }, h("p", {}, "⚠︎ Non sono riuscito a leggere i documenti di questo paziente. Premi ⟳ in alto per riprovare.")) :
     p.files.length ? keys.map((k) => h("div", { class: "card" },
       k ? h("h4", {}, "📁 " + k) : h("h4", {}, "Documenti"),
       h("ul", { class: "files" }, groups.get(k).map((f) => fileRow(f))))) :
       h("div", { class: "card" }, h("p", { class: "muted" }, "Cartella vuota. Crea un documento o allega un file.")),
     h("div", { class: "card subtle" },
+      h("button", { class: "btn small", onclick: () => movePatient(p, p.group !== "BMC") }, p.group === "BMC" ? "↩︎ Sposta tra i pazienti dello Studio" : "➡︎ Sposta tra i pazienti BMC"),
       h("button", { class: "btn small", onclick: () => hideFolder(p) }, "Nascondi dall'elenco"),
       h("span", { class: "muted small" }, " Non cancella nulla: la cartella resta su OneDrive.")));
 }
 
 async function hideFolder(p) {
-  S.st.hiddenFolders = [...new Set([...S.st.hiddenFolders, ...p.folders.map((f) => f.split("/").pop())])];
-  try { await saveSettings(); } catch (e) { toast("Impostazioni non salvate: " + e.message, true); }
-  location.hash = "#/"; await refresh(true);
+  try { await saveSettings((st) => { st.hiddenFolders = [...new Set([...st.hiddenFolders, ...p.folders])]; }); }
+  catch (e) { return toast("Impostazioni non salvate: " + e.message, true); }
+  S.sc = applyHidden(S.raw || S.sc);
+  if (location.hash === "#/" || location.hash === "") render(); else location.hash = "#/";
 }
 
-// ---------- allegati ----------
+// Sposta la cartella di un paziente tra Studio e BMC (con tutto il contenuto; nulla viene cancellato).
+function movePatient(p, toBmc) {
+  if (p.folders.length !== 1) return toast("Questo paziente ha più cartelle (anche in .Pazienti): spostalo a mano da OneDrive.", true);
+  const destRoot = toBmc ? CONFIG.bmcPath : CONFIG.rootPath;
+  const close = modal("Sposta " + p.name,
+    h("p", {}, `La cartella “${p.name}” con tutti i suoi documenti passerà ${toBmc ? "tra i pazienti BMC (cartella BMC)" : "tra i pazienti dello Studio"}. Nessun file viene cancellato o modificato.`),
+    [h("button", { class: "btn", onclick: () => close() }, "Annulla"),
+     h("button", { class: "btn primary", onclick: async () => {
+       close();
+       const done = busy("Sposto la cartella…");
+       const old = p.path, newPath = join(destRoot, p.name);
+       try {
+         await S.drive.ensureFolder(destRoot);
+         if (await S.drive.stat(newPath)) throw new Error("In quell'elenco esiste già un paziente con lo stesso nome.");
+         await S.drive.move(old, destRoot);
+       } catch (e) { done(); return toast("Non spostato: " + e.message, true); }
+       delete S.meta[old];
+       const moved = { ...p, path: newPath, folders: [newPath], group: toBmc ? "BMC" : "", files: p.files.map((f) => ({ ...f, path: newPath + f.path.slice(old.length) })) };
+       patchScan((sc) => {
+         sc.patients = sc.patients.filter((x) => x.path !== old); sc.bmc = sc.bmc.filter((x) => x.path !== old);
+         (toBmc ? sc.bmc : sc.patients).push(moved); (toBmc ? sc.bmc : sc.patients).sort(byNameIt);
+       });
+       saveCache(); done();
+       toast(toBmc ? "Spostato tra i pazienti BMC" : "Spostato tra i pazienti dello Studio");
+       location.hash = "#/p/" + encodeURIComponent(newPath);
+       refresh(true, true);
+     } }, "Sposta")]);
+}// ---------- allegati ----------
 function attachFlow(p, files) {
   let rename = true;
   const hasDate = (n) => /^\d{4}[_\-.]\d{2}[_\-.]\d{2}/.test(n);
@@ -294,16 +393,17 @@ function attachFlow(p, files) {
     [h("button", { class: "btn", onclick: () => close() }, "Annulla"),
      h("button", { class: "btn primary", onclick: async () => {
         close();
+        const ups = [];
         const done = busy("Carico i file…");
         try {
           let i = 0;
           for (const f of files) {
             done.set(`Carico ${++i}/${files.length}: ${f.name}`);
-            await S.drive.upload(p.path, sanitizeName(target(f)).replace(/ (\.\w+)$/, "$1"), f, "rename", (x) => done.set(`Carico ${i}/${files.length}: ${Math.round(x * 100)}%`));
+            ups.push(await S.drive.upload(p.path, sanitizeName(target(f)).replace(/ (\.\w+)$/, "$1"), f, "rename", (x) => done.set(`Carico ${i}/${files.length}: ${Math.round(x * 100)}%`)));
           }
           toast("File salvati nella cartella del paziente");
         } catch (e) { toast("Errore nel caricamento: " + e.message, true); }
-        done(); await refresh(true);
+        done(); addLocalFiles(p, ups); saveCache(); if (route().name === "p") render(); refresh(true, true);
       } }, "Allega")]);
 }
 
@@ -322,19 +422,31 @@ function viewNewPatient(isBmc) {
       h("button", { class: "btn primary", onclick: async () => {
         const name = sanitizeName(`${cog.value} ${nom.value}`);
         if (!name) return toast("Inserisci almeno cognome o nome", true);
+        const path = join(root, name);
         const dup = pool.find((p) => norm(p.name) === norm(name));
         if (dup) { toast("Esiste già: apro la scheda"); location.hash = "#/p/" + encodeURIComponent(dup.path); return; }
+        if (S.st.hiddenFolders.some((x) => norm(x.split("/").pop()) === norm(name))) return toast("Esiste già un paziente con questo nome, nascosto dall'elenco: ripristinalo da Impostazioni.", true);
         const done = busy("Creo la cartella…");
-        try { await S.drive.ensureFolder(root); await S.drive.mkdir(root, name); } catch (e) { done(); return toast("Errore: " + e.message, true); }
-        try { // nome e cognome vanno anche nell'anagrafica: non si digitano due volte
-          const np = { path: join(root, name) };
-          const meta = { id: "", anagrafica: { cognome: cog.value.trim(), nome: nom.value.trim() }, readError: "" };
-          await saveMeta(np, meta);
-          S.meta[np.path] = Promise.resolve(meta);
-        } catch (e) { toast("Paziente creato, ma non riesco a salvare l'anagrafica: " + e.message, true); }
-        done(); await refresh(true);
-        location.hash = "#/p/" + encodeURIComponent(join(root, name));
-      } }, "Crea paziente")));
+        let existed = false;
+        try {
+          existed = !!(await S.drive.stat(path));
+          if (!existed) {
+            try { await S.drive.mkdir(root, name); }
+            catch (e) { if (e.status !== 404) throw e; await S.drive.ensureFolder(root); await S.drive.mkdir(root, name); }
+          }
+        } catch (e) { done(); return toast("Errore: " + e.message, true); }
+        try { // nome e cognome vanno anche nell'anagrafica; se la scheda esiste già si completano solo i campi vuoti, mai si sovrascrive
+          const np = { path };
+          const meta = await loadMeta(np);
+          if (meta.readError) throw new Error("non riesco a leggere i dati esistenti: " + meta.readError);
+          const a = meta.anagrafica;
+          if (!a.cognome && !a.nome) { a.cognome = cog.value.trim(); a.nome = nom.value.trim(); await saveMeta(np, meta); }
+        } catch (e) { toast("Paziente creato, ma l'anagrafica non è stata salvata: " + e.message, true); }
+        done();
+        if (existed) toast("La cartella esisteva già su OneDrive: l'ho aperta");
+        addLocalPatient(isBmc, name, path); saveCache();
+        location.hash = "#/p/" + encodeURIComponent(path);
+        refresh(true, true);      } }, "Crea paziente")));
 }
 
 // ---------- nuovo documento ----------
@@ -393,10 +505,10 @@ function viewNewDoc(key) {
         h("button", { class: "btn primary", onclick: async () => {
           const r = await guard(() => Promise.all([makeDocx(), makePdf()])); if (!r) return;
           const done = busy("Salvo Word e PDF nella cartella del paziente…");
-          let up;
-          try { up = await S.drive.upload(p.path, base(), r[0]); await S.drive.upload(p.path, pdfNameOf(base()), r[1]); }
+          let up, upPdf;
+          try { [up, upPdf] = await Promise.all([S.drive.upload(p.path, base(), r[0]), S.drive.upload(p.path, pdfNameOf(base()), r[1])]); }
           catch (e) { done(); return toast("Errore nel salvataggio: " + e.message, true); }
-          done(); await refresh(true);
+          done(); afterSave(p, [up, upPdf]);
           savedDialog(p, { pdf: r[1], pdfName: pdfNameOf(base()), docxName: base(), docxUrl: up && up.webUrl });
         } }, "Salva su OneDrive (Word + PDF)"))),
     h("div", { class: "card" }, h("h4", {}, "Anteprima"), prev));
@@ -534,9 +646,12 @@ function toPngDataUrl(file, maxW, removeWhite) {
 }
 
 function viewSettings() {
+  const lbl = (n) => (n.includes("/") ? n.split("/").slice(-2).join(" / ") : n);
   const hiddenList = S.st.hiddenFolders.length ? h("ul", { class: "files" }, S.st.hiddenFolders.map((n) =>
-    h("li", { class: "plain" }, n, " ", h("button", { class: "btn small", onclick: async () => { S.st.hiddenFolders = S.st.hiddenFolders.filter((x) => x !== n); await saveSettings(); await refresh(true); } }, "Ripristina")))) : h("p", { class: "muted small" }, "Nessuna.");
-  return h("section", {},
+    h("li", { class: "plain" }, lbl(n), " ", h("button", { class: "btn small", onclick: async () => {
+      try { await saveSettings((st) => { st.hiddenFolders = st.hiddenFolders.filter((x) => x !== n); }); } catch (e) { return toast("Errore: " + e.message, true); }
+      S.sc = applyHidden(S.raw || S.sc); render();
+    } }, "Ripristina")))) : h("p", { class: "muted small" }, "Nessuna.");  return h("section", {},
     h("div", { class: "card" }, h("h2", {}, "Impostazioni"),
       h("p", { class: "muted" }, "Intestazione, firma, timbro e aspetto dei documenti si modificano nell'editor di layout."),
       h("a", { class: "btn primary", href: "#/layout" }, "✎ Layout referti")),
@@ -600,8 +715,7 @@ function viewLayout() {
 
   const save = async () => {
     const done = busy("Salvo…");
-    S.st.profile = { ...P }; S.st.layout = mergeLayout(L);
-    try { await saveSettings(); toast("Layout salvato"); } catch (e) { toast("Errore: " + e.message, true); }
+    try { await saveSettings((st) => { st.profile = { ...P }; st.layout = mergeLayout(L); }); toast("Layout salvato"); } catch (e) { toast("Errore: " + e.message, true); }
     done();
   };
   const reset = () => { S.st.layout = mergeLayout(); S.st.profile = { ...P }; render(); toast("Layout ripristinato (non ancora salvato)"); };
@@ -802,10 +916,10 @@ function viewBmcDoc(key) {
     h("button", { class: "btn primary", onclick: async () => {
       const r = await guard(() => Promise.all([makeDocx(), makePdf()])); if (!r) return;
       const done = busy("Salvo Word e PDF nella cartella del paziente…");
-      let up;
-      try { up = await S.drive.upload(p.path, bmcFileName(d), r[0]); await S.drive.upload(p.path, pdfNameOf(bmcFileName(d)), r[1]); }
+      let up, upPdf;
+      try { [up, upPdf] = await Promise.all([S.drive.upload(p.path, bmcFileName(d), r[0]), S.drive.upload(p.path, pdfNameOf(bmcFileName(d)), r[1])]); }
       catch (e) { done(); return toast("Errore nel salvataggio: " + e.message, true); }
-      done(); await refresh(true);
+      done(); afterSave(p, [up, upPdf]);
       savedDialog(p, { pdf: r[1], pdfName: pdfNameOf(bmcFileName(d)), docxName: bmcFileName(d), docxUrl: up && up.webUrl });
     } }, "Salva su OneDrive (Word + PDF)")));
   upd();
@@ -841,13 +955,17 @@ function cardBmcSettings() {
     h("div", { class: "grid2" }, t("medico", "Medico incaricato (predefinito)"), t("luogo", "Luogo visita (predefinito)")),
     h("div", { class: "btnrow" }, h("button", { class: "btn primary", onclick: async () => {
       const done = busy("Salvo…");
-      try { S.bmc = { ...DEFAULT_BMC, ...B }; await S.drive.writeJson(bmcPath(), S.bmc); toast("Impostazioni BMC salvate"); } catch (e) { toast("Errore: " + e.message, true); }
+      try {
+        if (S.bmcP) await S.bmcP;
+        if (S.bmcErr) { loadBmc(); throw new Error("i dati BMC non sono stati letti (" + S.bmcErr + "). Per non perdere il logo non salvo: ricarica la pagina e riprova."); }
+        S.bmc = { ...DEFAULT_BMC, ...B }; await S.drive.writeJson(bmcPath(), S.bmc); toast("Impostazioni BMC salvate");
+      } catch (e) { toast("Errore: " + e.message, true); }
       done();
     } }, "Salva")));
 }
 
 async function loadBmc() {
-  try { const j = await S.drive.readJson(bmcPath()); if (j) S.bmc = { ...DEFAULT_BMC, ...j }; } catch (e) { console.warn("bmc", e); }
+  try { const j = await S.drive.readJson(bmcPath()); if (j) S.bmc = { ...DEFAULT_BMC, ...j }; S.bmcErr = ""; } catch (e) { S.bmcErr = e.message || "errore"; console.warn("bmc", e); }
 }
 
 // ---------- avvio ----------
@@ -900,21 +1018,29 @@ async function startWith(drive) {
   S.stP = timed("impostazioni: lettura", () => loadSettings()).finally(() => (S.stDone = true));
   S.bmcP = timed("dati BMC: lettura", () => loadBmc()).finally(() => (S.bmcDone = true));
   const cached = drive.isDemo ? null : loadCache();
+  const afterSettings = () => { if (S.raw) { S.sc = applyHidden(S.raw); renderList(); } }; // cartelle nascoste, appena lette le impostazioni
   if (cached) { // avvio immediato dalla copia salvata, poi aggiornamento silenzioso
-    S.raw = cached; S.sc = applyHidden(cached); render(); mark("elenco pronto (da copia salvata)");
-    S.stP.then(() => { S.sc = applyHidden(S.raw); renderList(); });
+    S.raw = cached; S.good = cached; S.sc = applyHidden(cached); S.tFirst = performance.now();
+    render(); mark("elenco pronto (da copia salvata)");
+    S.stP.then(afterSettings);
     refresh(true, true).then(() => mark("elenco aggiornato da OneDrive"));
     return;
   }
-  await refresh();
+  S.stP.then(afterSettings);
+  await refresh(true); // senza schermata di attesa: l'elenco dei nomi compare appena letto
   mark("elenco pronto (letto da OneDrive)");
-  S.stP.then(() => { if (S.raw) { S.sc = applyHidden(S.raw); renderList(); } }); // cartelle nascoste, appena lette le impostazioni
-}
-
-async function boot() {
+}async function boot() {
   const demo = new URLSearchParams(location.search).has("demo");
   if (demo) return startWith(new DemoDrive(CONFIG.rootPath, CONFIG.bmcPath));
-  if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("sw.js").catch(() => {});
+  if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
+    // Quando esce una versione nuova dell'app, il service worker la attiva: si ricarica da soli (solo su elenco/scheda, mai mentre si scrive).
+    if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (S.reloading) return;
+      const r = route().name;
+      if (r === "home" || r === "p") { S.reloading = true; location.reload(); } else toast("Nuova versione disponibile: ricarica la pagina quando hai finito.");
+    });
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
   let a;
   try { a = await initAuth(); } catch (e) { return showFatal(e); }
   const demoBtn = h("a", { class: "btn", href: "?demo=1" }, "Prova la demo");
