@@ -667,10 +667,15 @@ function viewSettings() {
     h("div", { class: "card" }, h("h4", {}, "Diagnostica velocità"),
       h("p", { class: "muted small" }, "Mostra dove l'app impiega tempo all'avvio. Se è lenta, copia questo testo e mandalo a chi sta sistemando l'app."),
       (() => {
+        const diagText = async () => {
+          let ver = "?"; try { ver = (await caches.keys()).join(", ") || "nessuna copia"; } catch {}
+          return `Versione app: ${ver}\nDispositivo: ${navigator.userAgent.slice(0, 110)}\nUltimo aggiornamento: ${(document.querySelector("#sync") || {}).textContent || "-"}\n\n${report()}`;
+        };
         const box = h("pre", { class: "diag" }, report());
+        diagText().then((t) => { box.textContent = t; });
         return h("div", {}, box, h("div", { class: "btnrow wrap" },
-          h("button", { class: "btn small", onclick: () => { box.textContent = report(); } }, "Aggiorna"),
-          h("button", { class: "btn small", onclick: async () => { try { await navigator.clipboard.writeText(report()); toast("Copiato"); } catch { toast("Non riesco a copiare: seleziona il testo a mano", true); } } }, "Copia")));
+          h("button", { class: "btn small", onclick: async () => { box.textContent = await diagText(); } }, "Aggiorna"),
+          h("button", { class: "btn small", onclick: async () => { try { await navigator.clipboard.writeText(await diagText()); toast("Copiato"); } catch { toast("Non riesco a copiare: seleziona il testo a mano", true); } } }, "Copia")));
       })()),
     h("div", { class: "card" }, h("h4", {}, "Cartelle nascoste dall'elenco"), hiddenList),
     h("div", { class: "card" }, h("h4", {}, "Account"),
