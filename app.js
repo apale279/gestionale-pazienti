@@ -1,6 +1,7 @@
 import { CONFIG } from "./config.js";
 import { mark, timed, report } from "./perf.js";
 import { calcolaCF, controllaCF, cercaLuoghi, trovaLuogo, etichettaLuogo, deduciSesso } from "./cf.js";
+import { adattaSesso, etichettaNascita, etichettaLuogo as etichettaLuogoNato } from "./genere.js";
 import { initAuth, login, logout, getClientId, saveClientId } from "./auth.js";
 import { GraphDrive, DemoDrive } from "./drive.js";
 import { scan, buildPlan, applyPlan, sanitizeName, extOf, stripExt, fileDate } from "./indexer.js";
@@ -487,7 +488,7 @@ const TEXTS = {
   Relazione: "Egregio Collega,\n\nsi relaziona in merito al/alla paziente sopra indicato/a.\n\n\nCordiali saluti.",
   Anamnesi: "Anamnesi familiare:\n\nAnamnesi fisiologica:\n\nAnamnesi patologica remota:\n\nAnamnesi patologica prossima:\n",
   Ricetta: "Si prescrive:\n\n",
-  Consenso: "Il/La sottoscritto/a, dopo aver ricevuto adeguata informazione, acconsenta al trattamento proposto e al trattamento dei dati personali ai sensi del Reg. UE 2016/679.",
+  Consenso: "Il/La sottoscritto/a, dopo aver ricevuto adeguata informazione, acconsente al trattamento proposto e al trattamento dei dati personali ai sensi del Reg. UE 2016/679.",
   Lettera: "", Nota: "",
 };
 
@@ -496,9 +497,12 @@ function viewNewDoc(key) {
   if (!p) return h("section", { class: "card" }, h("p", {}, "Paziente non trovato."));
   const d = { tipo: CONFIG.docTypes[0], data: todayISO(), titolo: "", testo: TEXTS[CONFIG.docTypes[0]] || "", paziente: p.name, extraLines: [] };
   let tpl = d.testo;
+  // I modelli hanno le forme doppie ("il/la", "visitato/a"): con il sesso registrato diventano quelle giuste.
+  let sessoPaz = "";
+  const modello = (t) => adattaSesso(TEXTS[t] || "", sessoPaz);
   const prev = h("div", { class: "preview" });
   const upd = () => { prev.innerHTML = previewHtml(S.st.profile, d, esc, S.st.layout); };
-  const tipo = h("select", { onchange: (e) => { d.tipo = e.target.value; if (d.testo === tpl || !d.testo.trim()) { tpl = TEXTS[d.tipo] || ""; d.testo = tpl; ta.value = tpl; } upd(); } },
+  const tipo = h("select", { onchange: (e) => { d.tipo = e.target.value; if (d.testo === tpl || !d.testo.trim()) { tpl = modello(d.tipo); d.testo = tpl; ta.value = tpl; } upd(); } },
     CONFIG.docTypes.map((t) => h("option", { value: t }, t)));
   const data = h("input", { type: "date", value: d.data, oninput: (e) => { d.data = e.target.value; upd(); } });
   const tit = h("input", { placeholder: "Titolo (se vuoto: tipo di documento)", oninput: (e) => { d.titolo = e.target.value; upd(); } });
@@ -508,12 +512,16 @@ function viewNewDoc(key) {
   const incl = { nascita: true, luogoNascita: true, cf: true };
   let anag = {};
   const anagBox = h("div", { class: "checks" });
-  const syncLines = () => { d.extraLines = ANAG_DOC.filter(([k]) => incl[k] && anag[k]).map(([k, l]) => [l, k === "nascita" ? itDate(anag[k]) : anag[k]]); upd(); };
+  // "Nato il / Nata il", "Nato a / Nata a": l'etichetta segue il sesso
+  const etichetta = (k, l) => (k === "nascita" ? etichettaNascita(anag.sesso) : k === "luogoNascita" ? etichettaLuogoNato(anag.sesso) : l);
+  const syncLines = () => { d.extraLines = ANAG_DOC.filter(([k]) => incl[k] && anag[k]).map(([k, l]) => [etichetta(k, l), k === "nascita" ? itDate(anag[k]) : anag[k]]); upd(); };
   loadMeta(p).then((meta) => {
     anag = meta.anagrafica; d.paziente = patientFullName(p, meta);
+    sessoPaz = anag.sesso || "";
+    if (sessoPaz && (d.testo === tpl || !d.testo.trim())) { tpl = modello(d.tipo); d.testo = tpl; ta.value = tpl; } // testo non ancora modificato: lo si adatta
     const avail = ANAG_DOC.filter(([k]) => anag[k]);
     anagBox.replaceChildren(...(avail.length ? [h("div", { class: "muted small full" }, "Dati del paziente da riportare nel documento:"), ...avail.map(([k, l]) =>
-      h("label", { class: "check" }, h("input", { type: "checkbox", checked: !!incl[k], onchange: (e) => { incl[k] = e.target.checked; syncLines(); } }), " " + l))] : []));
+      h("label", { class: "check" }, h("input", { type: "checkbox", checked: !!incl[k], onchange: (e) => { incl[k] = e.target.checked; syncLines(); } }), " " + etichetta(k, l)))] : []));
     syncLines();
   });
   const noProfile = !S.st.profile.nome;
@@ -1064,6 +1072,7 @@ function viewBmcDoc(key) {
     const a = meta.anagrafica, full = patientFullName(p, meta);
     if (full !== d.paziente) { d.paziente = full; el.paziente.value = full; if (d.consensoNome === prevName) { d.consensoNome = full; el.consensoNome.value = full; } prevName = full; }
     if (a.nascita && !d.nascita) { d.nascita = a.nascita; el.nascita.value = a.nascita; }
+    if (a.sesso) d.sesso = a.sesso; // il consenso e la firma seguono il sesso
     upd();
   });
   return h("section", {}, form, h("div", { class: "card" }, h("h4", {}, "Anteprima"), prev));

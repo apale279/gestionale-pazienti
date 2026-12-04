@@ -1,6 +1,6 @@
 // Service worker: tiene in cache solo i file dell'app (mai i dati dei pazienti).
-const CACHE = "gp-shell-v21";
-const SHELL = ["./", "index.html", "styles.css", "app.js", "auth.js", "drive.js", "indexer.js", "docgen.js", "bmcdoc.js", "pdfgen.js", "config.js", "perf.js", "cf.js",
+const CACHE = "gp-shell-v22";
+const SHELL = ["./", "index.html", "styles.css", "app.js", "auth.js", "drive.js", "indexer.js", "docgen.js", "bmcdoc.js", "pdfgen.js", "config.js", "perf.js", "cf.js", "genere.js",
   "vendor/msal-browser.min.js", "vendor/docx.umd.js", "manifest.webmanifest"];
 
 // GitHub Pages fa tenere i file al browser per 10 minuti: all'installazione si scaricano SEMPRE freschi (cache: "reload"),

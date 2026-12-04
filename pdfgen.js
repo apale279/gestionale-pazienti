@@ -1,6 +1,6 @@
 // Generazione PDF (testo vero, non immagine) per documento generico e referto BMC, con la libreria pdfmake.
 import { mergeLayout, headerLines, itDate, imgSize } from "./docgen.js";
-import { lines, vitals, visitLine, CONSENSO_1, CONSENSO_2, CONSENSO_3 } from "./bmcdoc.js";
+import { lines, vitals, visitLine, consenso1, firmaPaziente, CONSENSO_2, CONSENSO_3 } from "./bmcdoc.js";
 
 const A4W = 595.28;
 const PT = 0.75; // px → pt
@@ -132,11 +132,11 @@ export async function buildBmcPdf(d, bmc, profile) {
   content.push({ text: "DIREZIONE SANITARIA " + (bmc.direzione || ""), bold: true, margin: [0, 18, 0, 18] });
 
   content.push({ unbreakable: true, stack: [
-    { text: CONSENSO_1 },
+    { text: consenso1(d.sesso) },
     { text: [{ text: d.consensoNome || "________________", bold: !!d.consensoNome }, { text: " (cognome e nome)", italics: true }], margin: [0, 4, 0, 8] },
     { text: CONSENSO_2 },
     { text: CONSENSO_3, fontSize: 9, margin: [0, 2, 0, 0] },
-    { text: "Firma del paziente" + (d.firmaNote ? ` (${d.firmaNote})` : ""), fontSize: 12, margin: [0, 12, 0, 22] },
+    { text: firmaPaziente(d.sesso) + (d.firmaNote ? ` (${d.firmaNote})` : ""), fontSize: 12, margin: [0, 12, 0, 22] },
     { text: "_________________________" }] });
 
   return toBlob({
