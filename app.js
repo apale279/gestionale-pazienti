@@ -186,6 +186,11 @@ function route() {
 function render() {
   if (!S.sc) return;
   const r = route();
+  // L'elenco (Studio/BMC) si adegua al paziente aperto SOLO quando si cambia pagina: così "‹ Pazienti" resta libero di tornare indietro.
+  if (location.hash !== S.syncedRoute) {
+    S.syncedRoute = location.hash;
+    if (r.name === "p") { const ap = patientByKey(r.arg); if (ap) setTab(ap.group === "BMC" ? "bmc" : "studio"); }
+  }
   document.body.dataset.view = r.name === "home" ? "home" : "detail";
   renderList();
   const d = $("#detail");
@@ -230,7 +235,7 @@ function renderList() {
 // Due elenchi separati: pazienti dello Studio e pazienti BMC (cartelle diverse, schede diverse).
 function renderItems(active) {
   if (active === undefined) { const r = route(); active = r.name === "p" ? r.arg : null; }
-  if (active) { const ap = patientByKey(active); if (ap) { const t = ap.group === "BMC" ? "bmc" : "studio"; if (t !== S.tab) setTab(t); } }
+
   const q = norm(S.q.trim());
   const lists = { studio: S.sc.patients, bmc: S.sc.bmc };
   const label = { studio: "Studio", bmc: "BMC" };
