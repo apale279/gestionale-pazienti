@@ -68,7 +68,11 @@ function isHiddenPatient(p) {
   if (!hid.size) return false;
   return p.folders.some((f) => hid.has(f.toLowerCase()) || (p.group !== "BMC" && hid.has(f.split("/").pop().toLowerCase())));
 }
+// File sciolti che ho scelto di lasciare dove sono: non compaiono più nell'avviso.
+const looseKey = (f) => ((f.container || "") + "/" + f.name).toLowerCase();
 function applyHidden(sc) {
+  const ign = new Set((S.st.ignoredFiles || []).map((x) => x.toLowerCase()));
+  if (ign.size) sc = { ...sc, loose: sc.loose.filter((f) => !ign.has(looseKey(f))) };
   if (!S.st.hiddenFolders.length) return sc;
   return { ...sc, patients: sc.patients.filter((p) => !isHiddenPatient(p)), bmc: sc.bmc.filter((p) => !isHiddenPatient(p)) };
 }
@@ -93,7 +97,7 @@ function afterSave(p, items) { addLocalFiles(p, items); saveCache(); refresh(tru
 async function loadSettings() {
   try {
     const j = await S.drive.readJson(settingsPath());
-    if (j) S.st = { profile: { ...EMPTY_PROFILE, ...(j.profile || {}) }, layout: mergeLayout(j.layout), hiddenFolders: j.hiddenFolders || [], sexDone: !!j.sexDone };
+    if (j) S.st = { profile: { ...EMPTY_PROFILE, ...(j.profile || {}) }, layout: mergeLayout(j.layout), hiddenFolders: j.hiddenFolders || [], ignoredFiles: j.ignoredFiles || [], sexDone: !!j.sexDone };
     S.stErr = "";
   } catch (e) { S.stErr = e.message || "errore"; console.warn("impostazioni", e); }
 }
@@ -611,19 +615,26 @@ function viewReorder() {
   const names = S.sc.patients.map((p) => p.name);
   const rowEls = rows.map((r) => {
     const sel = h("select", {},
-      h("option", { value: "skip", selected: r.kind === "skip" }, "— lascia dov'è —"),
+      h("option", { value: "skip", selected: r.kind === "skip" }, "— decido dopo —"),
+      h("option", { value: "ignore" }, "✓ Lascia qui e non avvisarmi più"),
       h("option", { value: "new", selected: r.kind === "new" }, "➕ Nuovo paziente…"),
       h("optgroup", { label: "Pazienti esistenti" }, names.map((n) => h("option", { value: "e:" + n, selected: r.kind === "existing" && r.target === n }, n))));
     const txt = h("input", { value: r.kind === "new" ? r.target : "", placeholder: "Cognome Nome" });
-    const sync = () => { txt.style.display = sel.value === "new" ? "" : "none"; r.kind = sel.value === "new" ? "new" : sel.value === "skip" ? "skip" : "existing"; if (sel.value.startsWith("e:")) r.target = sel.value.slice(2); };
+    const sync = () => { txt.style.display = sel.value === "new" ? "" : "none"; r.kind = sel.value === "new" ? "new" : sel.value === "skip" || sel.value === "ignore" ? sel.value : "existing"; if (sel.value.startsWith("e:")) r.target = sel.value.slice(2); };
     sel.addEventListener("change", sync); txt.addEventListener("input", () => (r.target = txt.value)); sync();
     return h("div", { class: "rrow" },
       h("div", { class: "rfile" }, h("span", {}, icon(r.file.name) + " " + r.file.name), h("span", { class: "tag " + r.confidence }, r.confidence === "nessuna" ? "da assegnare" : "affid. " + r.confidence)),
       h("div", { class: "rtarget" }, sel, txt));
   });
-  const apply = () => {
-    const todo = rows.filter((r) => r.kind !== "skip" && r.target.trim());
-    if (!todo.length) return toast("Niente da spostare");
+  const apply = async () => {
+    const ignorati = rows.filter((r) => r.kind === "ignore");
+    if (ignorati.length) {
+      try { await saveSettings((st) => { st.ignoredFiles = [...new Set([...(st.ignoredFiles || []), ...ignorati.map((r) => looseKey(r.file))])]; }); }
+      catch (e) { return toast("Errore: " + e.message, true); }
+      S.sc = applyHidden(S.raw || S.sc); saveCache(); renderList();
+    }
+    const todo = rows.filter((r) => r.kind !== "skip" && r.kind !== "ignore" && r.target.trim());
+    if (!todo.length) { if (ignorati.length) { toast(`${ignorati.length} file lasciati dove sono`); location.hash = "#/"; } else toast("Niente da spostare"); return; }
     const newN = new Set(todo.filter((r) => r.kind === "new" && !S.sc.patients.some((p) => norm(p.name) === norm(sanitizeName(r.target)))).map((r) => norm(sanitizeName(r.target)))).size;
     const close = modal("Confermi?", h("p", {}, `Sposto ${todo.length} file nelle cartelle dei pazienti e creo ${newN} nuove cartelle. Nessun file viene cancellato o sovrascritto.`),
       [h("button", { class: "btn", onclick: () => close() }, "Annulla"),
