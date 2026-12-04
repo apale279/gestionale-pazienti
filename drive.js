@@ -73,54 +73,23 @@ export class GraphDrive {
     return out;
   }
 
-  // Elenca molte cartelle con poche richieste ($batch di Graph, 20 alla volta, tutti i gruppi in parallelo).
-  // Per ogni percorso restituisce: { items } | { missing: true } (404 vero) | { error: codice, message } (rete/5xx/limiti).
-  // Le sotto-richieste fallite si ripetono TUTTE INSIEME (mai una dopo l'altra).
+  // Elenca molte cartelle con richieste singole IN PARALLELO (fino a 16 insieme).
+  // Misurato su OneDrive personale: 24 cartelle = circa 1 s; la richiesta cumulativa $batch ne impiegava 4,4 perché Microsoft
+  // elabora le sotto-richieste quasi una alla volta; $expand=children è rifiutato (errore 400).
+  // Per ogni percorso restituisce: { items } | { missing: true } (404 vero) | { error: codice, message } (rete/5xx).
   async listMany(paths) {
-    const SEL = "$top=200&$select=id,name,size,folder,file,webUrl,lastModifiedDateTime,parentReference";
     const out = new Array(paths.length);
-    const nexts = [];
-    const chunks = [];
-    for (let i = 0; i < paths.length; i += 20) chunks.push(i);
-    await Promise.all(chunks.map(async (i) => {
-      const chunk = paths.slice(i, i + 20);
-      let res;
-      try {
-        res = await this.json("https://graph.microsoft.com/v1.0/$batch", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ requests: chunk.map((p, k) => ({ id: String(k), method: "GET", url: `/me/drive/root:/${enc(p)}:/children?${SEL}` })) }),
-        });
-      } catch (e) {
-        chunk.forEach((_, k) => { out[i + k] = { error: e.status ?? 0, message: e.message }; });
-        return;
+    let next = 0;
+    const worker = async () => {
+      while (next < paths.length) {
+        const i = next++;
+        try { out[i] = { items: await this.list(paths[i]) }; }
+        catch (e) { out[i] = e.status === 404 ? { missing: true } : { error: e.status ?? 0, message: e.message }; }
       }
-      const retry = [];
-      for (const r of res.responses || []) {
-        const idx = i + Number(r.id);
-        if (r.status === 200) {
-          out[idx] = { items: r.body.value.map((x) => toItem(paths[idx], x)) };
-          if (r.body["@odata.nextLink"]) nexts.push([idx, r.body["@odata.nextLink"]]);
-        } else if (r.status === 404) out[idx] = { missing: true };
-        else retry.push([idx, r.status]);
-      }
-      await Promise.all(retry.map(async ([idx, status]) => {
-        try { out[idx] = { items: await this.list(paths[idx]) }; }
-        catch (e) { out[idx] = e.status === 404 ? { missing: true } : { error: e.status ?? status, message: e.message }; }
-      }));
-    }));
-    // più di 200 elementi: pagine successive, tutte in parallelo
-    await Promise.all(nexts.map(async ([idx, first]) => {
-      try {
-        let next = first;
-        while (next) { const j = await this.json(next); out[idx].items.push(...j.value.map((x) => toItem(paths[idx], x))); next = j["@odata.nextLink"]; }
-      } catch (e) { out[idx] = { error: e.status ?? 0, message: e.message }; }
-    }));
-    for (let k = 0; k < paths.length; k++) if (!out[k]) out[k] = { error: 0, message: "nessuna risposta" };
+    };
+    await Promise.all(Array.from({ length: Math.min(16, paths.length) }, worker));
     return out;
-  }
-
-  async stat(path) {
+  }  async stat(path) {
     try {
       const x = await this.json(`${this.ref(path)}?$select=id,name,size,folder,file,webUrl,lastModifiedDateTime,parentReference`);
       return toItem(path.split("/").slice(0, -1).join("/"), x);
