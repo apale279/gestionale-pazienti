@@ -1,5 +1,6 @@
 import { CONFIG } from "./config.js";
 import { mark, timed, report } from "./perf.js";
+import { calcolaCF, controllaCF, cercaLuoghi, trovaLuogo, etichettaLuogo, deduciSesso } from "./cf.js";
 import { initAuth, login, logout, getClientId, saveClientId } from "./auth.js";
 import { GraphDrive, DemoDrive } from "./drive.js";
 import { scan, buildPlan, applyPlan, sanitizeName, extOf, stripExt, fileDate } from "./indexer.js";
@@ -91,7 +92,7 @@ function afterSave(p, items) { addLocalFiles(p, items); saveCache(); refresh(tru
 async function loadSettings() {
   try {
     const j = await S.drive.readJson(settingsPath());
-    if (j) S.st = { profile: { ...EMPTY_PROFILE, ...(j.profile || {}) }, layout: mergeLayout(j.layout), hiddenFolders: j.hiddenFolders || [] };
+    if (j) S.st = { profile: { ...EMPTY_PROFILE, ...(j.profile || {}) }, layout: mergeLayout(j.layout), hiddenFolders: j.hiddenFolders || [], sexDone: !!j.sexDone };
     S.stErr = "";
   } catch (e) { S.stErr = e.message || "errore"; console.warn("impostazioni", e); }
 }
@@ -229,7 +230,11 @@ function renderList() {
       h("div", { id: "chips", class: "tabs" }), h("div", { id: "sync", class: "sync" }), h("div", { id: "banner" }), h("div", { id: "items" }));
   }
   const nl = S.sc.loose.length;
-  $("#banner").replaceChildren(nl ? h("a", { class: "banner", href: "#/riordina" }, `⚠︎ ${nl} file sciolti da sistemare ›`) : "");
+  const mostraSessi = S.stDone && !S.st.sexDone; // finché non si è passato il sesso ai pazienti già inseriti
+  $("#banner").replaceChildren(...[
+    nl ? h("a", { class: "banner", href: "#/riordina" }, `⚠︎ ${nl} file sciolti da sistemare ›`) : null,
+    mostraSessi ? h("button", { class: "banner quiet btnlike", onclick: assegnaSessi }, "Assegna il sesso ai pazienti già inseriti ›") : null,
+  ].filter(Boolean));
   renderItems(r.name === "p" ? r.arg : null);
 }
 // Due elenchi separati: pazienti dello Studio e pazienti BMC (cartelle diverse, schede diverse).
@@ -423,15 +428,27 @@ function viewNewPatient(isBmc) {
   const pool = isBmc ? S.sc.bmc : S.sc.patients;
   const cog = h("input", { id: "cog", placeholder: "Cognome", autocapitalize: "words", autocomplete: "off" });
   const nom = h("input", { id: "nom", placeholder: "Nome", autocapitalize: "words", autocomplete: "off" });
+  // Sesso: obbligatorio. Si propone dal nome, ma la scelta resta tua.
+  const ses = h("select", { id: "ses", "aria-label": "Sesso" }, [["", "Scegli…"], ["M", "Maschio"], ["F", "Femmina"]].map(([v, t]) => h("option", { value: v }, t)));
+  const sesNota = h("div", { class: "small muted", style: "min-height:18px" });
+  let sesScelto = false;
+  ses.addEventListener("change", () => { sesScelto = true; sesNota.textContent = ""; });
+  const proponi = () => {
+    if (sesScelto) return;
+    const d = deduciSesso(nom.value || cog.value);
+    ses.value = d.sesso; sesNota.textContent = d.sesso ? (d.affidabilita === "sicuro" ? "Dedotto dal nome." : "Dedotto dal nome: controlla.") : "";
+  };
+  nom.addEventListener("input", proponi); cog.addEventListener("input", proponi);
   return h("section", { class: "card" },
     h("h2", {}, isBmc ? "Nuovo paziente BMC" : "Nuovo paziente"),
     h("p", { class: "muted" }, isBmc ? "Verrà creata la cartella “Cognome Nome” dentro la cartella BMC." : "Verrà creata la cartella “Cognome Nome” dentro la cartella Pazienti."),
-    h("label", {}, "Cognome", cog), h("label", {}, "Nome", nom),
+    h("label", {}, "Cognome", cog), h("label", {}, "Nome", nom), h("label", {}, "Sesso", ses), sesNota,
     h("div", { class: "btnrow" },
       h("a", { class: "btn", href: "#/" }, "Annulla"),
       h("button", { class: "btn primary", onclick: async () => {
         const name = sanitizeName(`${cog.value} ${nom.value}`);
         if (!name) return toast("Inserisci almeno cognome o nome", true);
+        if (!ses.value) return toast("Scegli il sesso del paziente", true);
         const path = join(root, name);
         const dup = pool.find((p) => norm(p.name) === norm(name));
         if (dup) { toast("Esiste già: apro la scheda"); location.hash = "#/p/" + encodeURIComponent(dup.path); return; }
@@ -450,7 +467,10 @@ function viewNewPatient(isBmc) {
           const meta = await loadMeta(np);
           if (meta.readError) throw new Error("non riesco a leggere i dati esistenti: " + meta.readError);
           const a = meta.anagrafica;
-          if (!a.cognome && !a.nome) { a.cognome = cog.value.trim(); a.nome = nom.value.trim(); await saveMeta(np, meta); }
+          let cambiato = false;
+          if (!a.cognome && !a.nome) { a.cognome = cog.value.trim(); a.nome = nom.value.trim(); cambiato = true; }
+          if (!a.sesso) { a.sesso = ses.value; cambiato = true; }
+          if (cambiato) await saveMeta(np, meta);
         } catch (e) { toast("Paziente creato, ma l'anagrafica non è stata salvata: " + e.message, true); }
         done();
         if (existed) toast("La cartella esisteva già su OneDrive: l'ho aperta");
@@ -831,12 +851,64 @@ const age = (iso) => {
   return a >= 0 && a < 130 ? `${a} anni` : "";
 };
 
+// Elenco dei luoghi di nascita (comuni e stati esteri): si scarica solo la prima volta che serve.
+let luoghiP = null;
+const caricaLuoghi = () => (luoghiP ||= fetch("comuni.json").then((r) => { if (!r.ok) throw new Error("elenco dei luoghi non disponibile"); return r.json(); }).catch((e) => { luoghiP = null; throw e; }));
+
+async function mapLimit(items, n, fn) {
+  const out = [];
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; out[k] = await fn(items[k]); } }));
+  return out;
+}
+
+// Assegna il sesso ai pazienti già inseriti, dedotto dal nome, con una lista da controllare prima di salvare.
+async function assegnaSessi() {
+  const attesa = busy("Leggo i dati dei pazienti…");
+  let rows = [], illeggibili = 0;
+  try {
+    const metas = await mapLimit(allPatients(), 6, async (p) => ({ p, meta: await loadMeta(p) }));
+    illeggibili = metas.filter((x) => x.meta.readError).length;
+    rows = metas.filter((x) => !x.meta.readError && !x.meta.anagrafica.sesso).map(({ p, meta }) => {
+      const d = deduciSesso(meta.anagrafica.nome || p.name);
+      return { p, meta, sesso: d.sesso, aff: d.affidabilita };
+    });
+  } finally { attesa(); }
+  const ordine = { "da scegliere": 0, probabile: 1, sicuro: 2 };
+  rows.sort((x, y) => ordine[x.aff] - ordine[y.aff] || x.p.name.localeCompare(y.p.name, "it"));
+  const fine = async () => { try { await saveSettings((st) => { st.sexDone = true; }); } catch (e) { console.warn(e); } renderList(); };
+  if (!rows.length) {
+    toast(illeggibili ? `${illeggibili} pazienti non letti: riprova tra poco` : "Tutti i pazienti hanno già il sesso", !!illeggibili);
+    if (!illeggibili) await fine();
+    return;
+  }
+  const lista = h("div", { class: "sexlist" }, rows.map((r) => h("div", { class: "sexrow" },
+    h("div", {}, h("div", { class: "sexname" }, r.p.name + (r.p.group === "BMC" ? " (BMC)" : "")),
+      h("div", { class: "small " + (r.aff === "sicuro" ? "muted" : "warnmsg") }, r.aff === "sicuro" ? "dal nome" : r.aff === "probabile" ? "da controllare" : "da scegliere")),
+    h("select", { "aria-label": "Sesso di " + r.p.name, onchange: (e) => (r.sesso = e.target.value) },
+      [["", "—"], ["M", "Maschio"], ["F", "Femmina"]].map(([v, tx]) => h("option", { value: v, selected: r.sesso === v }, tx))))));
+  const incerti = rows.filter((r) => r.aff !== "sicuro").length;
+  const close = modal(`Sesso dei pazienti (${rows.length})`,
+    h("div", {}, h("p", { class: "muted small" }, `L'ho dedotto dal nome. ${incerti ? incerti + " da controllare, sono in cima." : "Sembrano tutti sicuri."} Non viene salvato nulla finché non premi Salva.`), lista),
+    [h("button", { class: "btn", onclick: () => close() }, "Annulla"),
+     h("button", { class: "btn primary", onclick: async () => {
+       close(); const done = busy("Salvo…"); let ok = 0, ko = 0;
+       await mapLimit(rows.filter((r) => r.sesso), 4, async (r) => {
+         try { r.meta.anagrafica.sesso = r.sesso; await saveMeta(r.p, r.meta); ok++; } catch (e) { ko++; r.meta.anagrafica.sesso = ""; }
+       });
+       done();
+       const vuoti = rows.filter((r) => !r.sesso).length;
+       toast(`${ok} salvati${vuoti ? `, ${vuoti} da completare a mano` : ""}${ko ? `, ${ko} non riusciti` : ""}`, !!ko);
+       if (!ko) await fine();
+     } }, "Salva")]);
+}
+
 function cardAnagrafica(p) {
   const box = h("div", { class: "card" }, h("h4", {}, "Dati anagrafici"), h("div", { class: "spinner" }));
   const show = (meta) => {
     const a = meta.anagrafica;
     const has = ANAG_FIELDS.some(([k]) => a[k]);
-    const rows = ANAG_FIELDS.filter(([k]) => a[k]).map(([k, l, t]) => h("div", { class: "kv" }, h("span", { class: "k" }, l), h("span", {}, t === "date" ? itDate(a[k]) + (age(a[k]) ? ` (${age(a[k])})` : "") : a[k])));
+    const rows = ANAG_FIELDS.filter(([k]) => a[k]).map(([k, l, t]) => h("div", { class: "kv" }, h("span", { class: "k" }, l), h("span", {}, t === "date" ? itDate(a[k]) + (age(a[k]) ? ` (${age(a[k])})` : "") : k === "sesso" ? ({ M: "Maschio", F: "Femmina" }[a[k]] || a[k]) : a[k])));
     box.replaceChildren(h("h4", {}, "Dati anagrafici"),
       has ? h("div", { class: "kvs" }, rows) : h("p", { class: "muted small" }, "Nessun dato inserito. Se li inserisci compariranno nei documenti che scrivi per questo paziente."),
       h("button", { class: "btn small", onclick: () => edit(meta) }, has ? "Modifica" : "Inserisci dati"));
@@ -847,10 +919,57 @@ function cardAnagrafica(p) {
       const parts = p.name.trim().split(" ").filter(Boolean);
       a.cognome = parts[0] || ""; a.nome = parts.slice(1).join(" ");
     }
-    const inputs = ANAG_FIELDS.map(([k, l, t]) => k === "sesso"
-      ? h("label", {}, l, h("select", { onchange: (e) => (a[k] = e.target.value) }, [["", "—"], ["M", "Maschio"], ["F", "Femmina"]].map(([v, tx]) => h("option", { value: v, selected: a[k] === v }, tx))))
-      : h("label", {}, l, h("input", { type: t || "text", value: a[k] || "", autocomplete: "off", oninput: (e) => (a[k] = e.target.value) })));
-    box.replaceChildren(h("h4", {}, "Dati anagrafici"), h("div", { class: "grid2" }, inputs),
+    let dedotto = false;
+    if (!a.sesso) { const d = deduciSesso(a.nome || p.name); if (d.sesso) { a.sesso = d.sesso; dedotto = true; } }
+
+    const campo = (k, l, t = "text") => h("label", {}, l, h("input", { type: t, value: a[k] || "", autocomplete: "off", oninput: (e) => { a[k] = e.target.value; } }));
+    const luoghi = h("datalist", { id: "luoghi-nascita" });
+    const aggiornaLuoghi = async (q) => {
+      if (String(q).trim().length < 2) return luoghi.replaceChildren();
+      try { const dati = await caricaLuoghi(); luoghi.replaceChildren(...cercaLuoghi(dati, q).map((r) => h("option", { value: etichettaLuogo(r) }))); } catch (e) { /* senza elenco si scrive a mano */ }
+    };
+    const luogoIn = h("input", { value: a.luogoNascita || "", list: "luoghi-nascita", autocomplete: "off", placeholder: "Comune o stato estero", oninput: (e) => { a.luogoNascita = e.target.value; aggiornaLuoghi(e.target.value); } });
+    const ipotesi = h("span", { class: "small muted" }, dedotto ? "Dedotto dal nome: controlla." : "");
+    const sesso = h("select", { onchange: (e) => { a.sesso = e.target.value; ipotesi.textContent = ""; } },
+      [["", "—"], ["M", "Maschio"], ["F", "Femmina"]].map(([v, tx]) => h("option", { value: v, selected: a.sesso === v }, tx)));
+    const cfMsg = h("div", { class: "small muted", "aria-live": "polite" });
+    const scelte = h("div", { class: "btnrow wrap" });
+    const cfIn = h("input", { value: a.cf || "", autocomplete: "off", autocapitalize: "characters", oninput: (e) => { a.cf = e.target.value.toUpperCase().replace(/\s/g, ""); verifica(); } });
+    const verifica = () => {
+      if (!a.cf) { cfMsg.className = "small muted"; cfMsg.textContent = ""; return; }
+      const r = controllaCF(a.cf);
+      cfMsg.className = "small " + (r.ok ? "okmsg" : "warnmsg");
+      cfMsg.textContent = r.ok ? "✓ Codice valido" : "⚠︎ " + r.motivo;
+    };
+    const calcola = async () => {
+      scelte.replaceChildren(); cfMsg.className = "small muted"; cfMsg.textContent = "Calcolo…";
+      let dati;
+      try { dati = await caricaLuoghi(); } catch (e) { cfMsg.className = "small warnmsg"; cfMsg.textContent = "Non riesco a leggere l'elenco dei luoghi: serve la connessione la prima volta."; return; }
+      let belfiore = "";
+      if ((a.luogoNascita || "").trim()) {
+        const t = trovaLuogo(dati, a.luogoNascita);
+        if (t.nessuno) { cfMsg.className = "small warnmsg"; cfMsg.textContent = "Luogo di nascita non trovato: scegli dall'elenco mentre scrivi (per l'estero scrivi lo stato)."; return; }
+        if (t.ambiguo) {
+          cfMsg.className = "small warnmsg"; cfMsg.textContent = "Ci sono più luoghi con questo nome: scegli quello giusto.";
+          scelte.replaceChildren(...t.ambiguo.map((r) => h("button", { class: "btn small", onclick: () => { a.luogoNascita = etichettaLuogo(r); luogoIn.value = a.luogoNascita; calcola(); } }, etichettaLuogo(r))));
+          return;
+        }
+        belfiore = t.luogo[0];
+      }
+      const r = calcolaCF({ cognome: a.cognome, nome: a.nome, sesso: a.sesso, nascita: a.nascita, belfiore });
+      if (r.errore) { cfMsg.className = "small warnmsg"; cfMsg.textContent = r.errore; return; }
+      a.cf = r.cf; cfIn.value = r.cf; verifica();
+      if (cfMsg.className.includes("okmsg")) cfMsg.textContent = "✓ Calcolato dai dati inseriti. Controllalo sul tesserino sanitario.";
+    };
+
+    box.replaceChildren(h("h4", {}, "Dati anagrafici"),
+      h("div", { class: "grid2" },
+        campo("cognome", "Cognome"), campo("nome", "Nome"), campo("nascita", "Data di nascita", "date"),
+        h("label", {}, "Luogo di nascita", luogoIn, luoghi),
+        h("label", {}, "Sesso", sesso, ipotesi),
+        h("label", {}, "Codice fiscale", cfIn),
+        campo("indirizzo", "Residenza"), campo("telefono", "Telefono"), campo("email", "Email")),
+      h("div", { class: "cfrow" }, h("button", { class: "btn small", onclick: calcola }, "Calcola il codice fiscale"), cfMsg), scelte,
       h("div", { class: "btnrow" },
         h("button", { class: "btn", onclick: () => show(meta) }, "Annulla"),
         h("button", { class: "btn primary", onclick: async () => {
@@ -858,6 +977,7 @@ function cardAnagrafica(p) {
           try { meta.anagrafica = a; await saveMeta(p, meta); toast("Dati salvati"); } catch (e) { toast("Errore: " + e.message, true); }
           done(); show(meta);
         } }, "Salva")));
+    verifica();
   };
   loadMeta(p).then(show);
   return box;
