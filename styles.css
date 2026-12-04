@@ -139,3 +139,5 @@ input[type=color] { height: 44px; padding: 4px; }
 .banner.quiet { background: var(--bg); color: var(--text); font-weight: 500; }
 .otherhit { margin: 8px 12px; }
 .card.subtle .btn { margin: 0 6px 6px 0; }
+
+.iconbtn.spin { animation: spin .8s linear infinite; }

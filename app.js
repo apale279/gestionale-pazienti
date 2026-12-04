@@ -120,7 +120,10 @@ function loadCache() {
 function clearCaches() {
   try { Object.keys(localStorage).filter((k) => k.startsWith("gp_index_v1_")).forEach((k) => localStorage.removeItem(k)); } catch {}
 }
-function setSync(t) { const el = $("#sync"); if (el) el.textContent = t; }
+function setSync(t) {
+  const el = $("#sync"); if (el) el.textContent = t;
+  const b = document.querySelector('button[title="Aggiorna"]'); if (b) b.classList.toggle("spin", t.startsWith("↻")); // l'icona gira mentre si aggiorna
+}
 const fmtS = (ms) => (ms / 1000).toFixed(1).replace(".", ",") + " s";
 
 // Se qualche cartella non si è letta, per quei pazienti si tengono i dati dell'ultima lettura buona (mai "0 documenti" falsi).
