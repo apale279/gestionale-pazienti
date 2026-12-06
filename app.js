@@ -6,7 +6,7 @@ import { initAuth, login, logout, getClientId, saveClientId } from "./auth.js";
 import { GraphDrive, DemoDrive } from "./drive.js";
 import { scan, buildPlan, applyPlan, sanitizeName, extOf, stripExt, fileDate } from "./indexer.js";
 import { buildPdf, buildBmcPdf, buildPhotosPdf } from "./pdfgen.js";
-import { apriFirma, normalizzaFirma, nuovaChiave, nuovoToken, cifraFirma, decifraFirma } from "./firma.js";
+import { apriFirma, normalizzaFirma, nuovaChiave, nuovoToken, decifraFirma } from "./firma.js";
 import { DEFAULT_BMC, EMPTY_BMC_DOC, buildBmcDocx, bmcFileName, bmcHtml, printHtml, firmaPaziente } from "./bmcdoc.js";
 import { buildDocx, docFileName, previewHtml, itDate, todayISO, EMPTY_PROFILE, DEFAULT_LAYOUT, FONTS, mergeLayout } from "./docgen.js";
 
@@ -518,21 +518,6 @@ async function paginaFirma(token) {
     await S.drive.ensureFolder(folder);
     await S.drive.upload(folder, token + ".png", await (await fetch(r.dataUrl)).blob(), "replace");
     done(); esito("✓ Firma inviata. Restituisci il telefono al medico.");
-  } catch (e) { done(); esito("Firma non inviata: " + e.message, true); }
-}
-
-// Telefono del paziente: la firma si cifra qui, con la chiave del QR, e solo il testo cifrato passa dal ponte.
-async function paginaFirmaPaziente(token, key) {
-  const esito = (txt, riprova) => document.body.append(h("div", { class: "signfull signdone" }, h("div", { class: "signhead" }, txt),
-    riprova ? h("div", { class: "btnrow" }, h("button", { class: "btn primary", onclick: () => location.reload() }, "Riprova")) : null));
-  const r = await apriFirma({ titolo: "Firma del paziente", conferma: "Conferma firma" });
-  if (!r) return esito("Firma annullata.", true);
-  const done = busy("Invio la firma…");
-  try {
-    const testo = await cifraFirma(key, await (await fetch(r.dataUrl)).blob());
-    const res = await fetch(CONFIG.relayUrl + "/f/" + token, { method: "PUT", body: testo });
-    if (!res.ok) throw new Error(res.status === 409 ? "questo codice è già stato usato: chiedi un nuovo QR" : "servizio non raggiungibile (" + res.status + ")");
-    done(); esito("✓ Firma inviata. Grazie: puoi restituire il telefono.");
   } catch (e) { done(); esito("Firma non inviata: " + e.message, true); }
 }
 
@@ -1113,7 +1098,7 @@ function viewBmcDoc(key) {
       d.firmaPazienteData ? h("button", { class: "btn small", onclick: () => { d.firmaPazienteData = ""; showSig(); upd(); } }, "Togli la firma") : null));
   async function firmaDalPaziente() { // il paziente firma col SUO telefono: la firma arriva cifrata dal ponte
     const token = nuovoToken(), key = nuovaChiave();
-    const url = location.origin + location.pathname + "#/firma/" + token + "." + key;
+    const url = new URL("firma/", location.href).href.split("#")[0] + "#" + token + "." + key; // pagina a sé: si apre subito il riquadro di firma, senza app né accesso
     const box = h("div", { class: "qrbox" }, h("div", { class: "spinner" }));
     const body = h("div", {}, box, h("input", { class: "linkbox", readonly: true, value: url, "aria-label": "Link di firma", onclick: (e) => e.target.select() }), h("p", { class: "muted small" }, "Il paziente inquadra il codice con la fotocamera del suo telefono, apre il link e firma. La firma compare qui da sola. Il codice vale una volta sola e per 15 minuti."));
     const close = modal("Firma col telefono del paziente", body, [h("button", { class: "btn", onclick: () => close() }, "Annulla")]);
@@ -1303,8 +1288,8 @@ async function startWith(drive) {
 }async function boot() {
   const demo = new URLSearchParams(location.search).has("demo");
   // Telefono del paziente (dal QR): niente accesso, niente dati di nessuno; solo il riquadro per firmare.
-  const qr = location.hash.match(/^#\/firma\/([a-f0-9]{24})\.([a-f0-9]{32})$/);
-  if (qr) return paginaFirmaPaziente(qr[1], qr[2]);
+  const qr = location.hash.match(/^#\/firma\/([a-f0-9]{24})\.([a-f0-9]{32})$/); // vecchi QR (v27): si rinvia alla pagina di firma autonoma
+  if (qr) { location.replace(new URL("firma/", location.href).href.split("#")[0] + "#" + qr[1] + "." + qr[2]); return; }
   if (demo) return startWith(new DemoDrive(CONFIG.rootPath, CONFIG.bmcPath));
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
     // Quando esce una versione nuova dell'app, il service worker la attiva: si ricarica da soli (solo su elenco/scheda, mai mentre si scrive).
