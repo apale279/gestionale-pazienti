@@ -22,8 +22,25 @@ export function ensurePdf() {
   })().catch((e) => { loading = null; throw e; }));
 }
 
-function toBlob(def) {
-  return new Promise((res, rej) => { try { pdfMake.createPdf(def).getBlob(res); } catch (e) { rej(e); } });
+function toBlob(def, fonts) {
+  return new Promise((res, rej) => { try { pdfMake.createPdf(def, undefined, fonts).getBlob(res); } catch (e) { rej(e); } });
+}
+
+// Carlito (licenza OFL, compatibile con Calibri): è il carattere del modello BMC. Si scarica solo alla prima creazione di un referto BMC.
+let carlito = null;
+function loadCarlito() {
+  return (carlito ||= (async () => {
+    const stili = { normal: "Regular", bold: "Bold", italics: "Italic", bolditalics: "BoldItalic" }, fonts = { Carlito: {}, Roboto: { normal: "Roboto-Regular.ttf", bold: "Roboto-Medium.ttf", italics: "Roboto-Italic.ttf", bolditalics: "Roboto-MediumItalic.ttf" } };
+    await Promise.all(Object.entries(stili).map(async ([k, nome]) => {
+      const r = await fetch(`vendor/fonts/Carlito-${nome}.ttf`);
+      if (!r.ok) throw new Error("font non disponibile");
+      const bytes = new Uint8Array(await r.arrayBuffer());
+      let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      pdfMake.vfs[`Carlito-${nome}.ttf`] = btoa(bin);
+      fonts.Carlito[k] = `Carlito-${nome}.ttf`;
+    }));
+    return fonts;
+  })().catch((e) => { carlito = null; return null; })); // senza connessione al primo uso: si resta sul carattere di base
 }
 const blankLine = (w, y = 14) => ({ canvas: [{ type: "line", x1: 0, y1: y, x2: w, y2: y, lineWidth: 0.6, lineColor: "#bbbbbb" }], margin: [0, 0, 0, 2] });
 
@@ -88,6 +105,7 @@ export async function buildPdf(profile, d, layout) {
 // ---------------------------------------------------------------- referto BMC
 export async function buildBmcPdf(d, bmc, profile) {
   await ensurePdf();
+  const fonts = await loadCarlito();
   const ml = 51, mr = 51, cw = A4W - ml - mr; // 1,8 cm ai lati, come nel modello
   const content = [];
   const B = (t, size) => ({ text: t, bold: true, ...(size ? { fontSize: size } : {}) });
@@ -145,10 +163,10 @@ export async function buildBmcPdf(d, bmc, profile) {
     pageSize: "A4",
     pageMargins: [ml, 50, mr, 56],
     info: { title: "Medical report", author: d.medico || "" },
-    defaultStyle: { fontSize: 11, lineHeight: 1.15 },
+    defaultStyle: { fontSize: 11, lineHeight: 1.1, ...(fonts ? { font: "Carlito" } : {}) },
     footer: (page) => ({ text: String(page), alignment: "center", fontSize: 9, margin: [0, 18, 0, 0] }),
     content,
-  });
+  }, fonts || undefined);
 }
 
 // ---------------------------------------------------------------- foto di pagine → un solo PDF (una pagina per foto)
