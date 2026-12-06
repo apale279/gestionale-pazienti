@@ -153,6 +153,11 @@ export class GraphDrive {
     return last ? toItem(parent, last) : null;
   }
 
+  async remove(path) { // va nel cestino di OneDrive (recuperabile)
+    const res = await this.api(this.ref(path), { method: "DELETE" });
+    if (!res.ok && res.status !== 404) throw new Error("Eliminazione fallita: " + res.status);
+  }
+
   async move(path, destFolder, newName) {
     const dest = await this.stat(destFolder);
     if (!dest) throw new Error("Cartella di destinazione non trovata: " + destFolder);
@@ -290,6 +295,7 @@ export class DemoDrive {
     onProgress && onProgress(1);
     return this.stat(join(parent, n));
   }
+  async remove(path) { this.nodes.delete(path); }
   async move(path, destFolder, newName) {
     const n = this.nodes.get(path);
     const name = this.unique(destFolder, newName || path.split("/").pop());

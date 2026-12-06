@@ -6,7 +6,8 @@ import { initAuth, login, logout, getClientId, saveClientId } from "./auth.js";
 import { GraphDrive, DemoDrive } from "./drive.js";
 import { scan, buildPlan, applyPlan, sanitizeName, extOf, stripExt, fileDate } from "./indexer.js";
 import { buildPdf, buildBmcPdf, buildPhotosPdf } from "./pdfgen.js";
-import { DEFAULT_BMC, EMPTY_BMC_DOC, buildBmcDocx, bmcFileName, bmcHtml, printHtml } from "./bmcdoc.js";
+import { apriFirma, normalizzaFirma } from "./firma.js";
+import { DEFAULT_BMC, EMPTY_BMC_DOC, buildBmcDocx, bmcFileName, bmcHtml, printHtml, firmaPaziente } from "./bmcdoc.js";
 import { buildDocx, docFileName, previewHtml, itDate, todayISO, EMPTY_PROFILE, DEFAULT_LAYOUT, FONTS, mergeLayout } from "./docgen.js";
 
 // Cartella scelta su questo dispositivo (se l'app non trovava quella predefinita)
@@ -493,6 +494,33 @@ function scanFlow(p) {
   };
 }
 
+async function disegnaQr(box, url) {
+  try {
+    const { default: qrcode } = await import("./vendor/qrcode.mjs");
+    const q = qrcode(0, "M"); q.addData(url); q.make();
+    box.innerHTML = q.createSvgTag({ cellSize: 6, margin: 2, scalable: true }); // SVG generato dalla libreria, senza dati dell'utente
+  } catch (e) { box.replaceChildren(h("p", { class: "warnmsg" }, "Non riesco a disegnare il codice: " + e.message)); }
+}
+
+// ---------- firma del paziente ----------
+// Pagina aperta sul telefono o tablet del medico (stesso account OneDrive): firma, e il file passa da OneDrive al computer.
+async function paginaFirma(token) {
+  const esito = (txt, riprova) => document.body.append(h("div", { class: "signfull signdone" }, h("div", { class: "signhead" }, txt),
+    h("div", { class: "btnrow" },
+      riprova ? h("button", { class: "btn", onclick: () => location.reload() }, "Firma di nuovo") : null,
+      h("button", { class: "btn primary", onclick: () => { location.href = location.pathname; } }, "Apri l'app"))));
+  if (!/^[a-f0-9]{24}$/.test(token || "")) return esito("Link di firma non valido.");
+  const r = await apriFirma({ titolo: "Firma del paziente", conferma: "Conferma firma" });
+  if (!r) return esito("Firma annullata.", true);
+  const done = busy("Invio la firma…");
+  try {
+    const folder = join(CONFIG.rootPath, CONFIG.appFolder, "firme");
+    await S.drive.ensureFolder(folder);
+    await S.drive.upload(folder, token + ".png", await (await fetch(r.dataUrl)).blob(), "replace");
+    done(); esito("✓ Firma inviata. Restituisci il telefono al medico.");
+  } catch (e) { done(); esito("Firma non inviata: " + e.message, true); }
+}
+
 // Dal computer: un QR che apre l'app sul telefono già sulla fotocamera di questo paziente.
 // Le foto vanno su OneDrive direttamente dal telefono; il computer si aggiorna da solo.
 async function qrFlow(p) {
@@ -501,11 +529,7 @@ async function qrFlow(p) {
   const body = h("div", {}, box,
     h("p", { class: "muted small" }, "Inquadra il codice con la fotocamera dell'iPhone e apri il link: si apre l'app sulla fotocamera. Scatta, salva, e il file compare qui da solo. L'app sul telefono deve essere già stata aperta una volta con lo stesso account."));
   const close = modal("Foto dal telefono · " + p.name, body, [h("button", { class: "btn", onclick: () => close() }, "Chiudi")]);
-  try {
-    const { default: qrcode } = await import("./vendor/qrcode.mjs");
-    const q = qrcode(0, "M"); q.addData(url); q.make();
-    box.innerHTML = q.createSvgTag({ cellSize: 6, margin: 2, scalable: true }); // SVG generato dalla libreria, senza dati dell'utente
-  } catch (e) { box.replaceChildren(h("p", { class: "warnmsg" }, "Non riesco a disegnare il codice: " + e.message)); }
+  await disegnaQr(box, url);
   const t = setInterval(() => { if (!document.body.contains(body)) clearInterval(t); else refresh(true, true); }, 6000);
 }
 
@@ -1063,6 +1087,35 @@ function viewBmcDoc(key) {
   const small = (k, ph) => (el[k] = h("input", { value: d[k], placeholder: ph, inputmode: "decimal", oninput: (e) => { d[k] = e.target.value; upd(); } }));
   const L = (t, node) => h("label", {}, t, node);
 
+  // Firma del paziente: sullo schermo di questo dispositivo, oppure sul telefono/tablet del medico tramite QR (il file passa da OneDrive).
+  const sigBox = h("div", { class: "sigbox" });
+  const showSig = () => sigBox.replaceChildren(
+    d.firmaPazienteData ? h("img", { class: "sigprev", src: d.firmaPazienteData, alt: "firma del paziente" }) : h("span", { class: "muted small" }, "Nessuna firma del paziente: resta la riga da firmare a mano."),
+    h("div", { class: "btnrow wrap" },
+      h("button", { class: "btn small", onclick: async () => { const r = await apriFirma({ titolo: firmaPaziente(d.sesso) }); if (r) { d.firmaPazienteData = r.dataUrl; showSig(); upd(); } } }, "✍️ Fai firmare qui"),
+      matchMedia("(pointer: coarse)").matches ? null : h("button", { class: "btn small", onclick: firmaAltroDispositivo }, "📲 Firma sul telefono o tablet"),
+      d.firmaPazienteData ? h("button", { class: "btn small", onclick: () => { d.firmaPazienteData = ""; showSig(); upd(); } }, "Togli la firma") : null));
+  async function firmaAltroDispositivo() {
+    const token = [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const url = location.origin + location.pathname + "#/firma/" + token;
+    const file = join(CONFIG.rootPath, CONFIG.appFolder, "firme", token + ".png");
+    const box = h("div", { class: "qrbox" }, h("div", { class: "spinner" }));
+    const body = h("div", {}, box, h("p", { class: "muted small" }, "Inquadra il codice con il telefono o il tablet su cui hai già aperto l'app (stesso account OneDrive), poi passa il dispositivo al paziente. La firma compare qui da sola."));
+    const close = modal("Firma sul telefono o tablet", body, [h("button", { class: "btn", onclick: () => close() }, "Annulla")]);
+    disegnaQr(box, url);
+    let busyPoll = false;
+    const t = setInterval(async () => {
+      if (!document.body.contains(body)) return clearInterval(t);
+      if (busyPoll) return; busyPoll = true;
+      try {
+        if (!(await S.drive.stat(file))) return;
+        const sig = await normalizzaFirma(await S.drive.blob(file));
+        clearInterval(t); d.firmaPazienteData = sig.dataUrl;
+        S.drive.remove(file).catch(() => {}); // il file di passaggio non serve più (finisce nel cestino di OneDrive)
+        close(); showSig(); upd(); toast("Firma ricevuta");
+      } catch (e) { console.warn("firma", e); } finally { busyPoll = false; }
+    }, 2500);
+  }
   const form = h("div", { class: "card" },
     h("h2", {}, "Medical report BMCh24"), h("p", { class: "muted" }, "Paziente: " + p.name),
     h("div", { class: "grid2" }, L("Numero incarico", inp("numero")), L("Paz.", inp("paziente"))),
@@ -1078,6 +1131,8 @@ function viewBmcDoc(key) {
     h("h4", {}, "Consenso e firme"),
     h("div", { class: "grid2" }, L("Paziente (cognome e nome) nel consenso", inp("consensoNome")), L("Firma del paziente — precisazione (facoltativa, es. familiare)", inp("firmaNote"))),
     h("label", { class: "check" }, h("input", { type: "checkbox", checked: d.conFirma, onchange: (e) => { d.conFirma = e.target.checked; upd(); } }), " Inserisci la mia firma e il mio timbro"),
+    h("h4", {}, "Firma del paziente"),
+    sigBox,
     S.bmc.logoData ? null : h("a", { class: "banner", href: "#/impostazioni" }, "⚠︎ Logo BMCh24 non impostato › "));
 
   const makeDocx = () => buildBmcDocx(d, S.bmc, S.st.profile);
@@ -1098,7 +1153,7 @@ function viewBmcDoc(key) {
       done(); afterSave(p, [up, upPdf]);
       savedDialog(p, { pdf: r[1], pdfName: pdfNameOf(bmcFileName(d)), docxName: bmcFileName(d), docxUrl: up && up.webUrl });
     } }, "Salva su OneDrive (Word + PDF)")));
-  upd();
+  showSig(); upd();
 
   // Dati anagrafici del paziente (se inseriti) precompilano il modulo
   loadMeta(p).then((meta) => {
@@ -1190,6 +1245,8 @@ function screen(...kids) { $("#app").replaceChildren(h("div", { class: "center" 
 
 async function startWith(drive) {
   S.drive = drive;
+  if (drive.isDemo) window.__S = S; // solo in prova: serve ai test automatici
+  if (route().name === "firma") return paginaFirma(route().arg); // aperto dal QR del computer: solo il riquadro per firmare
   buildShell();
   // Impostazioni e dati BMC (con le immagini) si leggono in background: non bloccano la comparsa dell'elenco.
   S.stP = timed("impostazioni: lettura", () => loadSettings()).finally(() => (S.stDone = true));

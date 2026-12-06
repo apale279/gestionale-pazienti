@@ -8,7 +8,7 @@ export const EMPTY_BMC_DOC = () => ({
   numero: "", paziente: "", nascita: "", dataVisita: todayISO(), luogoVisita: "", medico: "",
   motivo: "", anamnesi: "", pa1: "", pa2: "", fc: "", temp: "", spo2: "",
   torace: "", addome: "", arti: "", altro: "", diagnosi: "", prognosi: "", terapia: "", extra: "",
-  consensoNome: "", firmaNote: "", conFirma: true, sesso: "",
+  consensoNome: "", firmaNote: "", conFirma: true, sesso: "", firmaPazienteData: "",
 });
 
 // Testi fissi del modello originale
@@ -16,6 +16,8 @@ export const EMPTY_BMC_DOC = () => ({
 export const consenso1 = (sesso) => `Presa visione dell’informativa di cui all’Art. 13 del Reg. UE 679/2016, ${sesso === "F" ? "la paziente" : "il paziente"}:`;
 export const firmaPaziente = (sesso) => (sesso === "F" ? "Firma della paziente" : "Firma del paziente");
 export const CONSENSO_1 = consenso1("");
+// Riquadro massimo della firma del paziente: in punti (PDF) e in pixel (Word, 96 dpi).
+export const FIRMA_PAZ = { wPt: 170, hPt: 55, wPx: 227, hPx: 73 };
 export const CONSENSO_2 = "Rilascia il consenso al trattamento dei dati personali, anche sensibili, per finalità amministrative e di cura";
 export const CONSENSO_3 = "(i dati saranno trattati per l’adeguata erogazione delle prestazioni sanitarie, nonché per il corretto assolvimento degli adempimenti amministrativi, burocratici, fiscali, e per lo svolgimento di tutte le attività inerenti al rapporto in essere).";
 
@@ -92,7 +94,9 @@ export async function buildBmcDocx(d, bmc, profile) {
   children.push(P([T(d.consensoNome || "________________", { bold: !!d.consensoNome }), T(" (cognome e nome)", { italics: true })], { before: 60, keepNext: true }));
   children.push(P([T(CONSENSO_2)], { before: 120, keepNext: true, keepLines: true }));
   children.push(P([T(CONSENSO_3, { size: 18 })], { keepNext: true, keepLines: true }));
-  children.push(P([T(firmaPaziente(d.sesso) + (d.firmaNote ? ` (${d.firmaNote})` : ""), { size: 24 })], { before: 160, after: 360, keepNext: true }));
+  children.push(P([T(firmaPaziente(d.sesso) + (d.firmaNote ? ` (${d.firmaNote})` : ""), { size: 24 })], { before: 160, after: d.firmaPazienteData ? 60 : 360, keepNext: true }));
+  // La firma del paziente sta sopra la riga, in un riquadro fisso (circa 6 x 1,9 cm) con le proporzioni originali.
+  if (d.firmaPazienteData) children.push(P([await imageRun(d.firmaPazienteData, FIRMA_PAZ.wPx, FIRMA_PAZ.hPx)], { after: 0, keepNext: true }));
   children.push(P([T("_________________________")]));
 
   const doc = new D.Document({
@@ -121,6 +125,7 @@ const CSS = `
 .bmc .it{margin:0 0 5px}.bmc .it.blankline{border-bottom:1px solid #bbb;padding-bottom:2px}
 .bmc .sig{text-align:right;margin-top:10px;break-after:avoid}.bmc .sig img{max-height:80px;max-width:45%;vertical-align:middle}
 .bmc .dir{font-weight:700;margin:16px 0}
+.bmc .psig{display:block;width:auto;height:auto;max-width:6cm;max-height:1.95cm;margin:2px 0 -12px}
 .bmc .cons{break-inside:avoid}.bmc .cons .small{font-size:9pt}.bmc .line{margin-top:26px}
 `;
 
@@ -155,6 +160,7 @@ export function bmcHtml(d, bmc, profile, esc) {
       <p style="margin-top:8px">${esc(CONSENSO_2)}</p>
       <p class="small">${esc(CONSENSO_3)}</p>
       <p style="margin-top:10px;font-size:12pt">${esc(firmaPaziente(d.sesso))}${d.firmaNote ? ` (${esc(d.firmaNote)})` : ""}</p>
+      ${d.firmaPazienteData ? `<img class="psig" src="${d.firmaPazienteData}" alt="firma del paziente">` : ""}
       <p class="line">_________________________</p>
     </div></div></div>`;
 }
