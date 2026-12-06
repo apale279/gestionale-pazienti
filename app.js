@@ -1287,7 +1287,7 @@ async function startWith(drive) {
   mark("elenco pronto (letto da OneDrive)");
 }async function boot() {
   const demo = new URLSearchParams(location.search).has("demo");
-  // Telefono del paziente (dal QR): niente accesso, niente dati di nessuno; solo il riquadro per firmare.
+  // Vecchi QR della firma (v27): ora il QR apre la pagina autonoma firma/, senza app né accesso.
   const qr = location.hash.match(/^#\/firma\/([a-f0-9]{24})\.([a-f0-9]{32})$/); // vecchi QR (v27): si rinvia alla pagina di firma autonoma
   if (qr) { location.replace(new URL("firma/", location.href).href.split("#")[0] + "#" + qr[1] + "." + qr[2]); return; }
   if (demo) return startWith(new DemoDrive(CONFIG.rootPath, CONFIG.bmcPath));

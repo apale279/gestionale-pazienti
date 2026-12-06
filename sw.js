@@ -1,5 +1,5 @@
 // Service worker: tiene in cache solo i file dell'app (mai i dati dei pazienti).
-const CACHE = "gp-shell-v28";
+const CACHE = "gp-shell-v29";
 const SHELL = ["./", "index.html", "styles.css", "app.js", "auth.js", "drive.js", "indexer.js", "docgen.js", "bmcdoc.js", "pdfgen.js", "config.js", "perf.js", "cf.js", "genere.js", "firma.js",
   "vendor/msal-browser.min.js", "vendor/docx.umd.js", "vendor/qrcode.mjs", "manifest.webmanifest"];
 
@@ -17,7 +17,7 @@ self.addEventListener("activate", (e) => {
 self.addEventListener("fetch", (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== "GET" || u.origin !== location.origin) return;
-  if (u.pathname.includes("/firma/")) return; // pagina pubblica di firma: sempre dalla rete, mai da una copia vecchia
+  if (/\/firma\/(index\.html)?$/.test(u.pathname)) return; // pagina pubblica di firma: sempre dalla rete, mai da una copia vecchia
   e.respondWith(caches.open(CACHE).then(async (c) => {
     const hit = await c.match(e.request);
     const net = fetch(e.request.url, { cache: "no-cache" }).then((r) => { if (r.ok) c.put(e.request, r.clone()); return r; }).catch(() => hit);

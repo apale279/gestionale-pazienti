@@ -10,7 +10,9 @@
 <link rel="stylesheet" href="../styles.css">
 <style>
   /* Pagina pubblica per il paziente: nessuna app, nessun accesso. Solo riquadro di firma e un messaggio finale. */
-  body { background: #fff; }
+  /* Il riquadro è bianco: la pagina resta sempre chiara, anche se il telefono è in modo scuro. */
+  :root { color-scheme: light; --bg: #fff; --card: #fff; --text: #1b2430; --muted: #66727f; --line: #e2e7ec; --accent: #0f6cbd; --accent-text: #fff; }
+  body { background: #fff; color: #1b2430; }
   .fine { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; }
   .fine .big { font-size: 64px; line-height: 1; }
   .fine h1 { margin: 0; font-size: 24px; }
@@ -21,6 +23,7 @@
 </style>
 </head>
 <body>
+<noscript><p style="padding:24px">Per firmare serve JavaScript attivo nel browser.</p></noscript>
 <script type="module">
 import { apriFirma, cifraFirma } from "../firma.js";
 import { CONFIG } from "../config.js";
@@ -35,10 +38,13 @@ const messaggio = (cls, icona, titolo, testo, bottone) => {
   document.body.append(box);
 };
 
+let tentato = false; // se un invio precedente è partito ma la risposta si è persa, un 409 al secondo tentativo vuol dire che la firma è già arrivata
 async function invia(token, key, blob) {
   const testo = await cifraFirma(key, blob);
+  const secondo = tentato; tentato = true;
   const res = await fetch(CONFIG.relayUrl + "/f/" + token, { method: "PUT", body: testo });
-  if (res.status === 409) throw new Error("Questo codice è già stato usato. Chiedi al medico di mostrare un nuovo QR.");
+  if (res.status === 409 && secondo) return;
+  if (res.status === 409) throw Object.assign(new Error("Questo codice è già stato usato. Chiedi al medico di mostrare un nuovo QR."), { definitivo: true });
   if (!res.ok) throw new Error("Il servizio non risponde (" + res.status + "). Riprova tra un momento.");
 }
 
@@ -49,14 +55,15 @@ async function firma(token, key) {
   const manda = async () => {
     messaggio("", "…", "Invio della firma", "Un momento.");
     try { await invia(token, key, blob); messaggio("ok", "✓", "Firma inviata", "Grazie. Puoi restituire il telefono al medico e chiudere questa pagina."); }
-    catch (e) { messaggio("ko", "✕", "Firma non inviata", (e && e.message && e.message !== "Failed to fetch") ? e.message : "Connessione assente. Controlla la rete e riprova.", { testo: "Riprova", azione: manda }); } // la stessa firma, senza rifirmare
+    catch (e) { messaggio("ko", "✕", "Firma non inviata", (e && e.message && e.message !== "Failed to fetch") ? e.message : "Connessione assente. Controlla la rete e riprova.", e && e.definitivo ? null : { testo: "Riprova", azione: manda }); } // la stessa firma, senza rifirmare
   };
   manda();
 }
 
 if (!m) messaggio("ko", "✕", "Collegamento non valido", "Inquadra di nuovo il QR mostrato dal medico.");
 else if (!CONFIG.relayUrl) messaggio("ko", "✕", "Firma non disponibile", "Il servizio di firma non è configurato.");
-else firma(m[1], m[2]);
+else { history.replaceState(null, "", location.pathname); firma(m[1], m[2]); } // la chiave non resta nella cronologia del browser
+window.addEventListener("unhandledrejection", () => messaggio("ko", "✕", "Qualcosa non ha funzionato", "Ricarica la pagina o inquadra di nuovo il QR."));
 </script>
 </body>
 </html>
