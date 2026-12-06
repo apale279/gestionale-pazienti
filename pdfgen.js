@@ -1,6 +1,6 @@
 // Generazione PDF (testo vero, non immagine) per documento generico e referto BMC, con la libreria pdfmake.
 import { mergeLayout, headerLines, itDate, imgSize } from "./docgen.js";
-import { lines, vitals, visitLine, consenso1, firmaPaziente, CONSENSO_2, CONSENSO_3, FIRMA_PAZ } from "./bmcdoc.js";
+import { oneLine, filled, ANAMNESI, ESAME, VITALS_W, vitals, visitLine, consenso1, firmaPaziente, CONSENSO_2, CONSENSO_3, FIRMA_PAZ } from "./bmcdoc.js";
 
 const A4W = 595.28;
 const PT = 0.75; // px → pt
@@ -88,38 +88,38 @@ export async function buildPdf(profile, d, layout) {
 // ---------------------------------------------------------------- referto BMC
 export async function buildBmcPdf(d, bmc, profile) {
   await ensurePdf();
-  const ml = 56, mr = 56, cw = A4W - ml - mr;
+  const ml = 51, mr = 51, cw = A4W - ml - mr; // 1,8 cm ai lati, come nel modello
   const content = [];
-  const B = (t) => ({ text: t, bold: true });
-  const section = (label, val) => {
-    const has = String(val || "").trim();
-    const first = has ? { text: lines(val)[0] || " ", margin: [0, 0, 0, 3] } : blankLine(cw);
-    const rest = has ? lines(val).slice(1).map((t) => ({ text: t || " ", margin: [0, 0, 0, 3] })) : [blankLine(cw)];
-    return [{ unbreakable: true, stack: [{ text: label, bold: true, margin: [0, 9, 0, 2] }, first] }, ...rest];
-  };
+  const B = (t, size) => ({ text: t, bold: true, ...(size ? { fontSize: size } : {}) });
+  const rule = (w = cw, color = "#000000", lw = 0.7, y = 2) => ({ canvas: [{ type: "line", x1: 0, y1: y, x2: w, y2: y, lineWidth: lw, lineColor: color }] });
+  // Titolo grande (DIAGNOSI, PROGNOSI, TERAPIA): se vuoto resta lo spazio per scrivere a mano, come nel modello.
+  const section = (label, val) => [{ unbreakable: true, stack: [{ text: label, bold: true, margin: [0, 12, 0, 3] },
+    filled(val) ? { text: String(val), margin: [0, 0, 0, 3] } : { text: " ", margin: [0, 0, 0, 62] }] }];
+  // Voce a trattino con la riga sotto, come "- Torace ____" del modello.
+  const item = ([l, k]) => ({ unbreakable: true, margin: [0, 5, 0, 0], stack: [{ text: [B(`- ${l}: `, 10), { text: oneLine(d[k]), fontSize: 10 }] }, rule(cw, "#808080", 0.5, 3)] });
 
-  if (bmc.logoData) content.push({ image: bmc.logoData, width: 330, alignment: "center", margin: [0, 0, 0, 8] });
-  content.push({ text: bmc.titolo || "MEDICAL REPORT", bold: true, fontSize: 14, alignment: "center", margin: [0, 0, 0, 3] });
-  content.push({ canvas: [{ type: "line", x1: 0, y1: 2, x2: cw, y2: 2, lineWidth: 1.2, lineColor: "#444444" }], margin: [0, 0, 0, 8] });
-  content.push({ columns: [{ width: "40%", text: [B("Numero incarico: "), d.numero || ""] }, { width: "60%", text: [B("Paz.: "), d.paziente || ""] }], margin: [0, 0, 0, 3] });
-  content.push({ text: [B("Data di nascita: "), d.nascita ? itDate(d.nascita) : ""], margin: [0, 0, 0, 3] });
-  content.push({ text: [B("Data e luogo visita: "), visitLine(d)], margin: [0, 0, 0, 3] });
-  content.push({ text: [B("Medico incaricato: "), d.medico || ""], margin: [0, 0, 0, 3] });
+  if (bmc.logoData) content.push({ image: bmc.logoData, fit: [cw, 72], alignment: "center", margin: [0, 0, 0, 4] });
+  content.push({ text: bmc.titolo || "MEDICAL REPORT", bold: true, fontSize: 14, alignment: "center", margin: [0, 8, 0, 3] });
+  content.push({ ...rule(cw, "#000000", 0.9), margin: [0, 0, 0, 9] });
+  content.push({ columns: [{ width: "55%", text: [B("Numero incarico: "), d.numero || ""] }, { width: "45%", text: [B("Paz.: "), d.paziente || ""] }], margin: [0, 0, 0, 6] });
+  content.push({ text: [B("Data di nascita: "), d.nascita ? itDate(d.nascita) : ""], margin: [0, 0, 0, 6] });
+  content.push({ text: [B("Data e luogo visita: "), visitLine(d)], margin: [0, 0, 0, 6] });
+  content.push({ text: [B("Medico incaricato: "), d.medico || ""], margin: [0, 0, 0, 12] });
 
-  content.push(...section("Motivo della chiamata:", d.motivo));
-  content.push(...section("Anamnesi/Allergie:", d.anamnesi));
-  content.push({ unbreakable: true, stack: [{ text: "Parametri vitali all'ingresso:", bold: true, margin: [0, 9, 0, 3] },
-    { columns: vitals(d).map((v) => ({ width: "*", text: v, bold: true })) }] });
+  content.push({ unbreakable: true, stack: [{ text: [B("Motivo della chiamata: "), oneLine(d.motivo)] }, { ...rule(cw, "#000000", 0.6, 6) }], margin: [0, 6, 0, 0] });
 
-  content.push({ text: "Esame obiettivo:", bold: true, fontSize: 13, alignment: "center", margin: [0, 14, 0, 6] });
-  for (const [l, v] of [["Torace", d.torace], ["Addome", d.addome], ["Arti inferiori", d.arti], ["Altro", d.altro]]) {
-    const has = String(v || "").trim();
-    content.push({ unbreakable: true, stack: [{ text: [B(`- ${l}: `), lines(v).join("  ")], margin: [0, 0, 0, has ? 5 : 0] }, ...(has ? [] : [blankLine(cw, 6)])] });
-  }
+  content.push({ text: "Anamnesi/Allergie:", bold: true, margin: [0, 12, 0, 0], keepWithNext: true });
+  ANAMNESI.forEach((x) => content.push(item(x)));
+
+  content.push({ unbreakable: true, margin: [0, 14, 0, 0], stack: [{ text: "Parametri vitali all'ingresso:", bold: true }, rule(cw, "#000000", 0.6, 5),
+    { margin: [0, 8, 0, 0], columns: vitals(d).map((v, i) => ({ width: VITALS_W[i] + "%", text: v, bold: true, fontSize: 10 })) }] });
+
+  content.push({ text: "Esame obiettivo:", bold: true, fontSize: 14, alignment: "center", margin: [0, 24, 0, 4] });
+  ESAME.forEach((x) => content.push(item(x)));
   content.push(...section("DIAGNOSI:", d.diagnosi));
   content.push(...section("PROGNOSI:", d.prognosi));
   content.push(...section("Conclusione/ TERAPIA:", d.terapia));
-  if (String(d.extra || "").trim()) content.push(...section("Note aggiuntive:", d.extra));
+  if (filled(d.extra)) content.push(...section("Note aggiuntive:", d.extra));
 
   if (d.conFirma && (profile.firmaData || profile.timbroData)) {
     const imgs = [];
@@ -143,7 +143,7 @@ export async function buildBmcPdf(d, bmc, profile) {
 
   return toBlob({
     pageSize: "A4",
-    pageMargins: [ml, 48, mr, 56],
+    pageMargins: [ml, 50, mr, 56],
     info: { title: "Medical report", author: d.medico || "" },
     defaultStyle: { fontSize: 11, lineHeight: 1.15 },
     footer: (page) => ({ text: String(page), alignment: "center", fontSize: 9, margin: [0, 18, 0, 0] }),
