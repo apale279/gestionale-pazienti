@@ -90,3 +90,24 @@ export async function normalizzaFirma(blob) {
   c.getContext("2d").drawImage(bmp, 0, 0);
   return { dataUrl: c.toDataURL("image/png"), w: c.width, h: c.height };
 }
+
+// ---- cifratura per il ponte: AES-GCM, chiave a 128 bit che sta SOLO nel QR (dopo il "#", che il browser non invia a nessun server) ----
+const hex = (u8) => [...u8].map((b) => b.toString(16).padStart(2, "0")).join("");
+const unhex = (s) => Uint8Array.from(s.match(/../g).map((x) => parseInt(x, 16)));
+const b64 = (u8) => btoa(String.fromCharCode(...u8));
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+export const nuovaChiave = () => hex(crypto.getRandomValues(new Uint8Array(16)));
+export const nuovoToken = () => hex(crypto.getRandomValues(new Uint8Array(12)));
+const chiave = (keyHex) => crypto.subtle.importKey("raw", unhex(keyHex), "AES-GCM", false, ["encrypt", "decrypt"]);
+
+// blob PNG -> testo "iv.dati" (base64) da mandare al ponte
+export async function cifraFirma(keyHex, blob) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await chiave(keyHex), await blob.arrayBuffer()));
+  return b64(iv) + "." + b64(ct);
+}
+export async function decifraFirma(keyHex, testo) {
+  const [iv, ct] = testo.trim().split(".");
+  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(iv) }, await chiave(keyHex), unb64(ct));
+  return new Blob([pt], { type: "image/png" });
+}

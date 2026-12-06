@@ -12,6 +12,8 @@ export const CONFIG = {
 
   // Cartella (dentro rootPath) dove l'app salva le proprie impostazioni.
   appFolder: "_Gestionale",
+  // Ponte per far firmare il paziente dal suo telefono: passa solo dati cifrati, per al massimo 15 minuti (vedi _Gestionale/ponte-firma).
+  relayUrl: "https://firma-ponte.apale279.workers.dev",
 
   // Cartelle da non considerare pazienti (confronto senza maiuscole/minuscole).
   // Le cartelle che iniziano con "_" o "." sono sempre ignorate, tranne ".Pazienti".
