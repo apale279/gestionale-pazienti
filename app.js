@@ -1297,6 +1297,7 @@ async function startWith(drive) {
     // Quando esce una versione nuova dell'app, il service worker la attiva: si ricarica da soli (solo su elenco/scheda, mai mentre si scrive).
     if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener("controllerchange", () => {
       if (S.reloading) return;
+      if (/[#&?](code|state|error)=/.test(location.hash)) return; // sto tornando dal login Microsoft: non ricaricare
       const r = route().name;
       if (r === "home" || r === "p") { S.reloading = true; location.reload(); } else toast("Nuova versione disponibile: ricarica la pagina quando hai finito.");
     });

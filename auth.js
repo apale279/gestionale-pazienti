@@ -27,7 +27,16 @@ export async function initAuth() {
     cache: { cacheLocation: "localStorage" },
   });
   await timed("accesso: inizializzazione", () => pca.initialize());
-  const res = await timed("accesso: ritorno dal login", () => pca.handleRedirectPromise());
+  let res = null;
+  try {
+    res = await timed("accesso: ritorno dal login", () => pca.handleRedirectPromise());
+  } catch (e) {
+    // Ritorno dal login già elaborato (pagina ricaricata) o memoria del browser svuotata: non è un errore grave.
+    // Si toglie il codice dall'indirizzo e si prosegue con l'account eventualmente già presente; se non c'è, si chiede di accedere.
+    try { history.replaceState(null, "", location.pathname + location.search); } catch {}
+    try { Object.keys(sessionStorage).filter((k) => /interaction|request|state|nonce/i.test(k)).forEach((k) => sessionStorage.removeItem(k)); } catch {}
+    try { Object.keys(localStorage).filter((k) => /^msal\..*(interaction|request)/i.test(k)).forEach((k) => localStorage.removeItem(k)); } catch {}
+  }
   if (res && res.account) pca.setActiveAccount(res.account);
   if (!pca.getActiveAccount()) {
     const all = pca.getAllAccounts();
