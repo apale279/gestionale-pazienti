@@ -444,24 +444,39 @@ function viewEditDoc(key, fileName) {
   }).catch((e) => box.replaceChildren(h("div", { class: "card" }, h("p", {}, "Errore: " + e.message), back)));
   return box;
 }
+// Icone dei pulsanti: tutte della stessa misura (tratto 1.8, 20 px)
+const ICONE = {
+  occhio: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  etichetta: '<path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.2"/>',
+  matita: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
+  condividi: '<path d="M12 15V3"/><path d="M7.5 7.5L12 3l4.5 4.5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>',
+  word: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 8.5l2 7 3-7 3 7 2-7"/>',
+};
+function icona(k) { const s = h("span", { class: "ico" }); s.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONE[k]}</svg>`; return s; }
+const iconBtn = (k, titolo, extra = {}, tag = "button") => h(tag, { class: "ibtn", title: titolo, "aria-label": titolo, ...extra }, icona(k));
 function fileRow(f, withMeta = true, p = null) {
   const ap = appLink(f);
-  const ed = p && p.group !== "BMC" && !f.sub && /\.docx$/i.test(f.name) // solo pazienti dello Studio, file nella cartella principale
-    ? h("a", { class: "btn small appbtn", style: "display:none", title: "Riapri il documento e modificalo", href: "#/modifica/" + encodeURIComponent(p.path) + "/" + encodeURIComponent(f.name) }, "✎ Modifica") : null;
-  if (ed) editableNames(p).then((s) => { if (s.has(f.name) || nomeDelGestionale(f.name)) ed.style.display = ""; }); // dati salvati, oppure nome fatto dal gestionale (si rilegge il Word)
+  const studio = p && p.group !== "BMC";
+  const ed = studio && !f.sub && /\.docx$/i.test(f.name) // solo pazienti dello Studio, file nella cartella principale
+    ? iconBtn("matita", "Modifica: riapri il documento nell'app", { style: "visibility:hidden", href: "#/modifica/" + encodeURIComponent(p.path) + "/" + encodeURIComponent(f.name) }, "a") : null;
+  if (ed) editableNames(p).then((s) => { if (s.has(f.name) || nomeDelGestionale(f.name)) ed.style.visibility = ""; }); // dati salvati, oppure nome fatto dal gestionale (si rilegge il Word)
   // Eventi: etichetta con il nome dell'evento e tasto per collegare il file (solo pazienti dello Studio)
   const tag = h("span", { class: "fmeta" });
-  const evBtn = p && p.group !== "BMC" ? h("button", { class: "btn small appbtn", title: "Collega a un evento", onclick: () => eventDialog(p, f) }, "🏷") : null;
-  if (evBtn) loadMeta(p).then((meta) => { const ev = meta.eventi.find((e) => e.files.includes(relPath(p, f.path))); if (ev) tag.textContent = "🏷 " + ev.titolo; });
+  const evBtn = studio ? iconBtn("etichetta", "Collega a un evento", { onclick: () => eventDialog(p, f) }) : null;
+  if (evBtn) loadMeta(p).then((meta) => { const ev = meta.eventi.find((e) => e.files.includes(relPath(p, f.path))); if (ev) tag.textContent = "Evento: " + ev.titolo; });
+  const vuoto = () => h("span", { class: "ibtn vuoto" }); // segnaposto: i pulsanti restano allineati tra una riga e l'altra
+  // Un Word dello Studio si guarda in anteprima (sola lettura): toccarlo non lo apre su OneDrive e non lo blocca
+  const tocco = studio && /\.docx$/i.test(f.name) ? () => anteprima(p, f) : () => openFile(f);
   return h("li", { class: "frow" },
-    h("button", { class: "file", onclick: () => openFile(f) },
+    h("button", { class: "file", onclick: tocco },
       h("span", { class: "ficon" }, icon(f.name)),
       h("span", { class: "fbody" }, h("span", { class: "fname" }, f.name), withMeta ? h("span", { class: "fmeta" }, [f.date ? itDate(f.date) : "", fmtSize(f.size)].filter(Boolean).join(" · ")) : null, tag)),
-    p && p.group !== "BMC" ? h("button", { class: "btn small appbtn", title: "Anteprima: sola lettura, non apre il file", onclick: () => anteprima(p, f) }, "👁") : null,
-    evBtn,
-    ed,
-    ap ? h("a", { class: "btn small appbtn", href: ap.href, title: "Apri nell'app " + ap.label + " (sperimentale)" }, ap.label) : null,
-    h("button", { class: "btn small appbtn", title: "Condividi", onclick: () => shareExisting(f) }, "📤"));
+    h("span", { class: "acts" },
+      studio ? iconBtn("occhio", "Anteprima (sola lettura, non apre il file)", { onclick: () => anteprima(p, f) }) : vuoto(),
+      evBtn || vuoto(),
+      ed || vuoto(),
+      ap ? (ap.label === "Word" ? iconBtn("word", "Apri in Word (sperimentale)", { href: ap.href }, "a") : h("a", { class: "btn small appbtn", href: ap.href, title: "Apri nell'app " + ap.label + " (sperimentale)" }, ap.label)) : vuoto(),
+      iconBtn("condividi", "Condividi", { onclick: () => shareExisting(f) })));
 }
 async function openFolderOnline(path, known) {
   if (known) { window.open(known, "_blank"); return; } // indirizzo già noto: apertura immediata
@@ -1301,8 +1316,12 @@ async function eventDialog(p, f) {
   const meta = await loadMeta(p), rel = relPath(p, f.path);
   if (!meta.eventi.length) return toast("Crea prima un evento nel riquadro “Eventi” della scheda.");
   let cur = (meta.eventi.find((e) => e.files.includes(rel)) || {}).id || "";
-  const opt = (v, t) => h("label", { class: "check" }, h("input", { type: "radio", name: "evsel", checked: v === cur, onchange: () => (cur = v) }), " " + t);
-  const close = modal("Collega a un evento", h("div", {}, h("p", { class: "muted small" }, f.name), opt("", "Nessun evento"), ...meta.eventi.map((e) => opt(e.id, eventLabel(e) + (e.chiuso ? " (chiuso)" : "")))),
+  // Elenco di scelte: si tocca una riga (quella attiva è evidenziata)
+  const righe = [];
+  const opt = (v, t, sub) => { const b = h("button", { type: "button", class: "opt" + (v === cur ? " on" : ""), onclick: () => { cur = v; righe.forEach(([x, bb]) => bb.classList.toggle("on", x === cur)); } },
+    h("span", { class: "dot" }), h("span", { class: "otx" }, h("span", { class: "ot" }, t), sub ? h("span", { class: "os" }, sub) : null)); righe.push([v, b]); return b; };
+  const close = modal("Collega a un evento", h("div", { class: "optlist" }, h("p", { class: "muted small" }, f.name), opt("", "Nessun evento"),
+    ...meta.eventi.map((e) => opt(e.id, e.titolo, [e.data ? itDate(e.data) : "", e.chiuso ? "chiuso" : "aperto"].filter(Boolean).join(" · ")))),
     [h("button", { class: "btn", onclick: () => close() }, "Annulla"),
      h("button", { class: "btn primary", onclick: async () => {
        close();
