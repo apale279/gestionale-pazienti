@@ -111,7 +111,7 @@ export function partiRiga(riga, ctx, scelte = {}) {
     if (m.index > i) out.push({ txt: riga.slice(i, m.index) });
     if (m[5]) out.push({ txt: ctx[m[5]] || "" });
     else if (m[1] === "c") out.push({ c: m[2], label: m[3], on: !!scelte[m[2]] });
-    else out.push({ t: m[2], label: m[3], val: scelte[m[2]] !== undefined ? scelte[m[2]] : (m[4] ? ctx[m[4]] || "" : "") });
+    else out.push({ t: m[2], label: m[3], val: scelte[m[2]] !== undefined ? scelte[m[2]] : (m[4] ? ctx[m[4]] || "" : ""), manca: !!m[4] && !ctx[m[4]] });
     i = TOK.lastIndex;
   }
   if (i < riga.length) out.push({ txt: riga.slice(i) });
@@ -119,9 +119,9 @@ export function partiRiga(riga, ctx, scelte = {}) {
 }
 
 // Testo del documento (Word/PDF/anteprima): *grassetto*, caselle ☒/☐, campi vuoti come puntini.
-export function testoConsenso(def, ctx, scelte = {}) {
+export function testoConsenso(def, ctx, scelte = {}, segnala = false) { // segnala: i dati mancanti si scrivono "(!) DA COMPILARE" (solo nel consenso firmato)
   return def.righe.map((r) => partiRiga(r, ctx, scelte).map((p) =>
-    p.txt !== undefined ? p.txt : p.c ? (p.on ? "☒ " : "☐ ") + p.label : (p.val || "").trim() || "..................").join("")).join("\n");
+    p.txt !== undefined ? p.txt : p.c ? (p.on ? "[X] " : "[  ] ") + p.label : (p.val || "").trim() || (p.manca && segnala ? "(!) DA COMPILARE" : "..................")).join("")).join("\n");
 }
 
 // Le scelte sono complete? (serve una risposta ACCONSENTO/NON ACCONSENTO dove prevista)

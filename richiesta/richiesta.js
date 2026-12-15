@@ -1,11 +1,12 @@
 // Pagina del paziente: non legge nulla di lui. Mostra un modulo vuoto o un consenso da firmare, cifra la risposta sul telefono e la invia.
-import { cifra } from "../rcrypto.js";
+import { cifra, decifraConChiave } from "../rcrypto.js";
+import { consensoDef, partiRiga, mancano } from "../consensi.js";
 
 const API = "https://richieste-paziente.apale279.workers.dev";
 const m = document.getElementById("m"), passo = document.getElementById("passo");
 const h = (tag, a = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(a)) { if (k === "class") e.className = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v); else if (v === true) e.setAttribute(k, ""); else if (v !== false && v != null) e.setAttribute(k, v); } for (const c of kids.flat()) if (c != null) e.append(c.nodeType ? c : document.createTextNode(c)); return e; };
 const mostra = (...n) => m.replaceChildren(...n);
-const id = location.hash.slice(1);
+const [id, chiave] = location.hash.slice(1).split("."); // il consenso porta anche una chiave: sta solo nel link
 
 function fine(titolo, testo) {
   passo.textContent = "";
@@ -15,9 +16,12 @@ function fine(titolo, testo) {
 }
 const errore = (t) => { passo.textContent = ""; mostra(h("h1", {}, "Link non valido"), h("p", {}, t)); };
 
-async function invia(req, payload) {
-  const testo = await cifra(req.pub, JSON.stringify({ v: 1, kind: req.kind, quando: new Date().toISOString(), ...payload }));
-  const r = await fetch(`${API}/r/${id}`, { method: "PUT", body: testo, headers: { "Content-Type": "text/plain" } });
+// Invia una risposta cifrata. Con il link a più passi (kind "richiesta") ogni passo ha il suo nome ("dati", "cure", …) e parte da solo.
+async function invia(req, payload, passoNome) {
+  const multi = req.kind === "richiesta";
+  const testo = await cifra(req.pub, JSON.stringify({ v: 1, kind: passoNome === "dati" ? "dati" : req.kind === "richiesta" ? "consenso" : req.kind, quando: new Date().toISOString(), ...payload }));
+  const r = await fetch(`${API}/r/${id}${multi ? "/" + passoNome : ""}`, { method: "PUT", body: testo, headers: { "Content-Type": "text/plain" } });
+  if (multi && r.status === 409) return; // già inviato (es. dopo un ricaricamento): si va avanti
   if (r.status === 404) throw new Error("Questo link è scaduto o è già stato usato.");
   if (!r.ok) throw new Error("Invio non riuscito (" + r.status + "). Riprova tra poco.");
 }
@@ -31,37 +35,62 @@ function campo(c) {
   return h("label", { for: a.id }, c.label, el);
 }
 
-function modulo(req) {
+function modulo(req, dopo, n = 0, tot = 0) {
+  if (tot > 1) passo.textContent = `Passo ${n} di ${tot}`;
   const msg = h("div", { class: "msg", role: "alert" });
-  const btn = h("button", { class: "primary", type: "button" }, "Invia al medico");
+  const btn = h("button", { class: "primary", type: "button" }, dopo ? "Invia i miei dati" : "Invia al medico");
   const campi = req.campi || [];
   btn.addEventListener("click", async () => {
     const dati = {};
     for (const c of campi) { const v = (document.getElementById("c_" + c.k).value || "").trim(); if (v) dati[c.k] = v; }
     if (!Object.keys(dati).length) { msg.textContent = "Scrivi almeno una voce."; return; }
     btn.disabled = true; msg.textContent = "Invio in corso…";
-    try { await invia(req, { dati }); fine("Inviato al medico", "Il tuo medico ha ricevuto i dati. Puoi chiudere questa pagina."); }
+    try {
+      await invia(req, { dati }, "dati");
+      if (!dopo) return fine("Inviato al medico", "Il tuo medico ha ricevuto i dati. Puoi chiudere questa pagina.");
+      mostra(h("div", { class: "ok", "aria-hidden": "true" }, "✓"), h("h1", {}, "Dati inviati ✓"), h("p", {}, "Ora i consensi da leggere e firmare."));
+      setTimeout(dopo, 1400);
+    }
     catch (e) { msg.textContent = e.message; btn.disabled = false; }
   });
   mostra(h("h1", {}, req.titolo || "Completa i tuoi dati"), h("p", {}, "Scrivi solo le voci qui sotto. Quello che invii arriva soltanto al tuo medico."), ...campi.map(campo), msg, btn);
 }
 
-function consenso(req) {
-  passo.textContent = "Passo 1 di 2";
-  const corpo = h("div", { class: "testo", tabindex: "0" }, String(req.testo || "").split(/\n{2,}/).filter(Boolean).map((p) => h("p", {}, p)));
-  const sp = h("input", { type: "checkbox", id: "letto" });
-  const avanti = h("button", { class: "primary", type: "button", disabled: true }, "Continua alla firma");
-  sp.addEventListener("change", () => { avanti.disabled = !sp.checked; });
-  avanti.addEventListener("click", () => firma(req));
-  mostra(h("h1", {}, req.titolo || "Consenso"), corpo, h("label", { class: "spunta", for: "letto" }, sp, "Ho letto e ho capito il testo."), avanti);
+const grassetto = (t) => t.split(/(\*[^*]+\*)/).filter(Boolean).map((x) => (/^\*[^*]+\*$/.test(x) ? h("b", {}, x.slice(1, -1)) : x));
+const oraLocale = () => { const d = new Date(), z = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}`; };
+
+// Consenso dello Studio: intestazione con i dati del paziente (arrivano cifrati col codice del link), testo con caselle e campi, poi la firma.
+function consenso(req, info, dopo, n = 1, tot = 1) {
+  passo.textContent = tot > 1 ? `Passo ${n} di ${tot}` : "";
+  const def = consensoDef(info.id);
+  if (!def) return errore("Questo consenso non è disponibile. Chiedi al medico di rimandare il link.");
+  const scelte = info.scelte || {};
+  const gruppo = (k) => (def.gruppi || []).find((g) => g.includes(k));
+  const msg = h("div", { class: "msg", role: "alert" });
+  const righe = def.righe.map((riga) => h("p", { class: "consriga" }, partiRiga(riga, info.ctx || {}, scelte).map((x) => {
+    if (x.txt !== undefined) return grassetto(x.txt);
+    if (x.c) {
+      const inp = h("input", { type: "checkbox", "data-c": x.c, checked: !!x.on });
+      inp.addEventListener("change", () => { scelte[x.c] = inp.checked; if (inp.checked) for (const o of gruppo(x.c) || []) if (o !== x.c) { scelte[o] = false; const el = m.querySelector(`input[data-c="${o}"]`); if (el) el.checked = false; } });
+      return h("label", { class: "conscheck" }, inp, " " + x.label);
+    }
+    const f = h("input", { class: "consfield", type: "text", value: x.val || "", placeholder: x.label, "aria-label": x.label, autocomplete: "off" });
+    if (x.val) scelte[x.t] = x.val;
+    f.addEventListener("input", () => { scelte[x.t] = f.value; });
+    return f;
+  })));
+  const intest = h("div", { class: "intest" }, (info.intest || []).filter(([, v]) => v && !/DA COMPILARE/.test(v) && !/^\.+$/.test(String(v).trim())).map(([l, v]) => h("div", {}, h("b", {}, l + ": "), v)));
+  const avanti = h("button", { class: "primary", type: "button" }, "Continua alla firma");
+  avanti.addEventListener("click", () => { const e = mancano(def, scelte); if (e) { msg.textContent = e; return; } firma(req, info, def, scelte, dopo, n, tot); });
+  mostra(h("h1", {}, def.titolo), intest, h("div", { class: "testo2" }, righe), msg, avanti);
 }
 
-function firma(req) {
-  passo.textContent = "Passo 2 di 2"; scrollTo(0, 0);
+function firma(req, info, def, scelte, dopo, n, tot) {
+  passo.textContent = (tot > 1 ? `Passo ${n} di ${tot} · ` : "") + "firma"; scrollTo(0, 0);
   const canvas = h("canvas", { "aria-label": "Riquadro per la firma" });
   const vuoto = h("div", { class: "vuoto" }, "Firma qui con il dito");
   const pad = h("div", { class: "pad" }, canvas, h("div", { class: "riga" }), vuoto);
-  const nome = h("input", { id: "nome", type: "text", autocomplete: "off", autocapitalize: "words" });
+  const nome = h("input", { id: "nome", type: "text", autocomplete: "off", autocapitalize: "words", value: info.paziente || "" });
   const msg = h("div", { class: "msg", role: "alert" });
   const bCanc = h("button", { type: "button" }, "Cancella e rifai");
   const bInvia = h("button", { class: "primary", type: "button" }, "Firma e invia");
@@ -94,19 +123,35 @@ function firma(req) {
   const lunghezza = () => { const W = pad.clientWidth, H = pad.clientHeight; return strokes.reduce((a, s) => a + s.reduce((b, p, i) => (i ? b + Math.hypot((p.x - s[i - 1].x) * W, (p.y - s[i - 1].y) * H) : b), 0), 0); };
 
   bCanc.addEventListener("click", () => { strokes = []; disegna(); msg.textContent = ""; });
-  bTorna.addEventListener("click", () => { removeEventListener("resize", fit); consenso(req); });
+  bTorna.addEventListener("click", () => { removeEventListener("resize", fit); consenso(req, { ...info, scelte }, dopo, n, tot); });
   bInvia.addEventListener("click", async () => {
     const n = nome.value.trim().replace(/\s+/g, " ");
     if (n.length < 3 || !n.includes(" ")) { msg.textContent = "Scrivi nome e cognome."; nome.focus(); return; }
     if (lunghezza() < 40) { msg.textContent = "Disegna la tua firma nel riquadro."; return; }
     bInvia.disabled = bCanc.disabled = bTorna.disabled = true; msg.textContent = "Invio in corso…";
     try {
-      const sha = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(req.testo || ""))))].map((b) => b.toString(16).padStart(2, "0")).join("");
-      await invia(req, { nome: n, firma: canvas.toDataURL("image/png"), titolo: req.titolo || "", testoSha256: sha });
+      await invia(req, { id: info.id, scelte, nome: n, firma: canvas.toDataURL("image/png"), quando: oraLocale() }, info.id);
       removeEventListener("resize", fit);
-      fine("Inviato al medico", "Il tuo medico ha ricevuto il consenso firmato. Puoi chiudere questa pagina.");
+      dopo();
     } catch (e) { msg.textContent = e.message; bInvia.disabled = bCanc.disabled = bTorna.disabled = false; }
   });
+}
+
+// Link a più passi: prima i dati (che partono subito con "Invia i miei dati"), poi ogni consenso (parte da solo alla firma).
+function avvia(req, info) {
+  const fatti = new Set(req.fatti || []);
+  const passi = [];
+  if ((req.campi || []).length && !fatti.has("dati")) passi.push({ t: "dati" });
+  for (const cid of req.consensi || []) if (!fatti.has(cid)) passi.push({ t: "consenso", id: cid });
+  const tot = passi.length;
+  const vai = (i) => {
+    if (i >= tot) return fine(tot ? "Tutto inviato" : "Già inviato", tot ? "Il tuo medico ha ricevuto quanto richiesto. Puoi chiudere questa pagina." : "Hai già inviato tutto quello che serviva. Puoi chiudere questa pagina.");
+    const x = passi[i], dopo = () => vai(i + 1);
+    scrollTo(0, 0);
+    if (x.t === "dati") return modulo(req, i + 1 < tot ? dopo : null, i + 1, tot);
+    consenso(req, { ...info, id: x.id }, dopo, i + 1, tot);
+  };
+  vai(0);
 }
 
 (async () => {
@@ -118,6 +163,15 @@ function firma(req) {
     const req = await r.json();
     document.getElementById("studio").textContent = req.studio || "Studio medico";
     document.title = req.studio || "Studio medico";
-    if (req.kind === "consenso") consenso(req); else modulo(req);
+    if (req.kind === "richiesta") {
+      let info = {};
+      if ((req.consensi || []).length) {
+        if (!req.enc || !chiave) return errore("Il link è incompleto: copialo per intero oppure chiedi di rimandarlo.");
+        try { info = JSON.parse(await decifraConChiave(chiave, req.enc)); } catch { return errore("Il link è incompleto o rovinato. Chiedi al medico di rimandarlo."); }
+        document.getElementById("studio").textContent = info.studio || req.studio || "Studio medico";
+      }
+      return avvia(req, info);
+    }
+    modulo(req); // link semplice di sola raccolta dati (versione precedente)
   } catch { errore("Non riesco a collegarmi. Controlla la connessione e riprova."); }
 })();

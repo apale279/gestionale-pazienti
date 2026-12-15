@@ -174,7 +174,6 @@ async function refresh(silent = false, soft = false) {
   } finally { done && done(); }
   soft ? renderList() : render();
 }
-
 // ---------- shell ----------// ---------- shell ----------
 function buildShell() {
   const root = $("#app");
@@ -533,13 +532,14 @@ function viewPatient(key) {
         h("button", { class: "btn", onclick: () => scanFlow(p) }, "📷 Scatta foto"),
         matchMedia("(pointer: coarse)").matches ? null : h("button", { class: "btn", onclick: () => qrFlow(p) }, "📲 Foto dal telefono"),
       )),
-    cardAnagrafica(p), p.group === "BMC" ? null : cardSanitari(p), p.group === "BMC" ? null : cardFarmaci(p), p.group === "BMC" ? null : cardConsensi(p), p.group === "BMC" ? null : richiesteUI().cardRichieste(p), p.group === "BMC" ? null : cardEventi(p), cardNote(p), // i pazienti BMC non si toccano: niente dati sanitari
+    cardAnagrafica(p), p.group === "BMC" ? null : cardSanitari(p), p.group === "BMC" ? null : cardFarmaci(p), p.group === "BMC" ? null : richiesteUI().cardRichieste(p), p.group === "BMC" ? null : cardEventi(p), cardNote(p), // i pazienti BMC non si toccano: niente dati sanitari
     S.sc.namesOnly ? h("div", { class: "card" }, h("h4", {}, "Documenti"), h("div", { class: "spinner" })) :
     p.loadError ? h("div", { class: "card" }, h("p", {}, "⚠︎ Non sono riuscito a leggere i documenti di questo paziente. Premi ⟳ in alto per riprovare.")) :
     p.files.length ? keys.map((k) => h("div", { class: "card" },
       k ? h("h4", {}, "📁 " + k) : h("h4", {}, "Documenti"),
       h("ul", { class: "files" }, groups.get(k).map((f) => fileRow(f, true, p))))) :
       h("div", { class: "card" }, h("p", { class: "muted" }, "Cartella vuota. Crea un documento o allega un file.")),
+    p.group === "BMC" ? null : cardConsensi(p),
     h("div", { class: "card subtle" },
       h("button", { class: "btn small", onclick: () => movePatient(p, p.group !== "BMC") }, p.group === "BMC" ? "↩︎ Sposta tra i pazienti dello Studio" : "➡︎ Sposta tra i pazienti BMC"),
       h("button", { class: "btn small", onclick: () => hideFolder(p) }, "Nascondi dall'elenco"),
@@ -760,8 +760,7 @@ function viewNewPatient(isBmc) {
         } catch (e) { toast("Paziente creato, ma l'anagrafica non è stata salvata: " + e.message, true); }
         done();
         if (existed) toast("La cartella esisteva già su OneDrive: l'ho aperta");
-        const nuovoP = addLocalPatient(isBmc, name, path); saveCache();
-        if (!isBmc) creaConsensi(nuovoP, null, true).then((n) => { if (n) { saveCache(); refresh(true, true); } }).catch((e) => toast("Paziente creato, ma i consensi no: " + e.message, true));
+        addLocalPatient(isBmc, name, path); saveCache();
         location.hash = "#/p/" + encodeURIComponent(path);
         refresh(true, true);      } }, "Crea paziente")));
 }
@@ -1068,15 +1067,6 @@ function viewSettings() {
       h("p", { class: "muted" }, "Intestazione, firma, timbro e aspetto dei documenti si modificano nell'editor di layout."),
       h("a", { class: "btn primary", href: "#/layout" }, "✎ Layout referti")),
     cardBmcSettings(),
-    h("div", { class: "card" }, h("h4", {}, "Consensi per tutti i pazienti"),
-      h("p", { class: "muted small" }, "Crea, in ogni cartella dei pazienti dello Studio (BMC esclusi), i 4 consensi non firmati che ancora mancano: cure, privacy, telemedicina, HIV. Quelli già presenti non si toccano."),
-      h("button", { class: "btn small", onclick: async () => {
-        const lista = (S.sc.patients || []).filter((x) => x.group !== "BMC");
-        if (!confirm(`Creare i consensi mancanti per ${lista.length} pazienti? Può richiedere qualche minuto.`)) return;
-        const done = busy("Creo i consensi…"); let n = 0, err = 0;
-        for (const x of lista) { try { n += await creaConsensi(x, done, true); } catch (e) { err++; console.warn(x.name, e); } }
-        done(); saveCache(); refresh(true, true); toast(`Creati ${n} consensi` + (err ? `; ${err} pazienti con errore (riprova)` : ""), !!err);
-      } }, "Crea i consensi mancanti")),
     h("div", { class: "card" }, h("h4", {}, "Cartella OneDrive"),
       h("p", { class: "muted small" }, `Pazienti: ${CONFIG.rootPath} · BMC: ${CONFIG.bmcPath}`),
       h("div", { class: "btnrow wrap" },
@@ -1323,7 +1313,7 @@ async function registraPrescrizioni(p, fileName, d) {
   } catch (e) { toast("Salvato, ma l'elenco dei farmaci prescritti non è stato aggiornato: " + e.message, true); }
 }
 let _rich = null;
-const richiesteUI = () => (_rich ||= creaRichieste({ h, modal, toast, busy, S, join, CONFIG, loadMeta, saveMeta, itDate, todayISO, buildPdf, sanitizeName, sanitariValore,
+const richiesteUI = () => (_rich ||= creaRichieste({ h, modal, toast, busy, S, join, CONFIG, loadMeta, saveMeta, itDate, todayISO, buildPdf, sanitizeName, sanitariValore, CONSENSI, consensoDef, contesto, datiConsenso, scriviConsenso,
   dopoSalvataggio: (p, ups) => { addLocalFiles(p, ups); saveCache(); if (route().name === "p") render(); refresh(true, true); },
   ricarica: () => { if (route().name === "p") render(); } }));
 
@@ -1352,66 +1342,44 @@ function sanitariValore(s, k) {
 }
 
 // ---------- consensi (cure, privacy, telemedicina, HIV): solo pazienti dello Studio ----------
-// I dati del paziente stanno nell'intestazione del documento. Finché non è firmato, il consenso si riscrive con i dati attuali.
+// Nessun file finché non sono firmati. Il testo vive nell'app e il PDF si crea al momento: quando lo scarichi, o alla firma (allora si salva).
+// Nel file del paziente (.paziente.json, "consensi") restano solo i firmati: [{ id, file, stato:"firmato", firmatoIl, scelte }].
 function datiConsenso(p, meta, def, scelte, firma) {
   const a = meta.anagrafica || {};
-  const extraLines = ANAG_DOC.filter(([k]) => a[k]).map(([k, l]) => [k === "nascita" ? etichettaNascita(a.sesso) : k === "luogoNascita" ? etichettaLuogoNato(a.sesso) : l, k === "nascita" ? itDate(a[k]) : a[k]]);
+  const extraLines = ANAG_DOC.map(([k, l]) => [k === "nascita" ? etichettaNascita(a.sesso) : k === "luogoNascita" ? etichettaLuogoNato(a.sesso) : l, a[k] ? (k === "nascita" ? itDate(a[k]) : a[k]) : "(!) DA COMPILARE"]);
   return { tipo: "Consenso", nomeBreve: def.nomeBreve, titolo: def.titolo, data: todayISO(), paziente: patientFullName(p, meta), extraLines, sesso: a.sesso || "",
-    testo: testoConsenso(def, contesto(a, S.st.profile), scelte), consenso: true, firmaPaz: firma ? firma.dataUrl : "", firmatoIl: firma ? firma.quando : "" };
+    testo: testoConsenso(def, contesto(a, S.st.profile), scelte, true), consenso: true, firmaPaz: firma ? firma.dataUrl : "", firmatoIl: firma ? firma.quando : "" };
 }
-// Scrive Word e PDF del consenso (stesso nome a ogni aggiornamento) e aggiorna lo stato nel file del paziente.
+// Salva il consenso FIRMATO (solo PDF) e lo registra nel file del paziente. Il chiamante poi salva meta.
 async function scriviConsenso(p, meta, def, scelte, firma) {
   const d = datiConsenso(p, meta, def, scelte, firma);
-  let rec = (meta.consensi || []).find((r) => r.id === def.id);
-  const nome = rec ? rec.file : docFileName(d);
-  const wb = await buildDocx(S.st.profile, d, S.st.layout), pb = await buildPdf(S.st.profile, d, S.st.layout);
-  const up = await caricaRiprovando(p, nome, wb, "replace");
-  const upPdf = await caricaRiprovando(p, pdfNameOf(up.name || nome), pb, "replace");
-  if (!rec) { rec = { id: def.id, file: up.name || nome }; meta.consensi = [...(meta.consensi || []), rec]; }
-  rec.data = d.data;
-  if (firma) { rec.stato = "firmato"; rec.firmatoIl = firma.quando; rec.scelte = scelte; } else { rec.stato = "da firmare"; delete rec.firmatoIl; delete rec.scelte; }
-  return [up, upPdf];
+  const nome = pdfNameOf(docFileName(d));
+  const up = await caricaRiprovando(p, nome, await buildPdf(S.st.profile, d, S.st.layout), "replace");
+  const rec = { id: def.id, file: up.name || nome, stato: "firmato", firmatoIl: firma.quando, scelte };
+  meta.consensi = [...(meta.consensi || []).filter((r) => r.id !== def.id), rec];
+  return [up];
 }
-async function creaConsensi(p, done, silenzioso) { // crea quelli che mancano
-  if (p.group === "BMC") return 0;
-  await S.stP;
-  const meta = await loadMeta(p);
-  if (meta.readError) throw new Error("non riesco a leggere i dati del paziente: " + meta.readError);
-  const items = []; let n = 0;
-  try {
-    for (const def of CONSENSI) {
-      if ((meta.consensi || []).some((r) => r.id === def.id)) continue;
-      if (done) done.set(`${p.name}: ${def.nomeBreve}…`);
-      items.push(...await scriviConsenso(p, meta, def, {}, null)); n++;
-      await saveMeta(p, meta); // dopo ognuno: se si ferma a metà, quelli fatti restano registrati
-    }
-  } finally { if (items.length) { if (silenzioso) addLocalFiles(p, items); else afterSave(p, items); } }
-  return n;
-}
-async function aggiornaConsensi(p) { // riscrive quelli non ancora firmati con i dati attuali
-  if (p.group === "BMC") return 0;
-  const meta = await loadMeta(p);
-  const da = (meta.consensi || []).filter((r) => r.stato === "da firmare" && consensoDef(r.id));
-  if (!da.length) return 0;
-  const items = [];
-  try { for (const r of da) items.push(...await scriviConsenso(p, meta, consensoDef(r.id), {}, null)); await saveMeta(p, meta); }
-  finally { if (items.length) afterSave(p, items); }
-  return da.length;
-}
+const consensoFirmato = (meta, id) => (meta.consensi || []).find((r) => r.id === id && r.stato === "firmato");
+const datiMancanti = (meta) => ANAG_DOC.filter(([k]) => !(meta.anagrafica || {})[k]).map(([, l]) => l);
+// Box "Consensi" sotto i Documenti: sempre i 4, con lo stato (firmato o no) e l'avviso se mancano dati del paziente.
 function cardConsensi(p) {
   const box = h("div", { class: "card" }, h("h4", {}, "Consensi"), h("div", { class: "spinner" }));
   const pk = encodeURIComponent(p.path);
   const show = (meta) => {
-    const rec = (id) => (meta.consensi || []).find((r) => r.id === id);
-    const mancanti = CONSENSI.filter((c) => !rec(c.id)).length, daFirmare = (meta.consensi || []).filter((r) => r.stato === "da firmare").length;
-    const lavora = async (msg, fn) => { const done = busy(msg); try { const n = await fn(done); toast(n ? "Fatto" : "Niente da fare"); } catch (e) { toast("Errore: " + e.message, true); } done(); loadMeta(p).then(show); };
+    const manca = datiMancanti(meta), daFirmare = CONSENSI.some((c) => !consensoFirmato(meta, c.id));
+    const scarica = async (def) => { const done = busy("Preparo il PDF…"); try { saveBlob(await buildPdf(S.st.profile, datiConsenso(p, meta, def, {}, null), S.st.layout), pdfNameOf(docFileName(datiConsenso(p, meta, def, {}, null)))); } catch (e) { toast("Errore: " + e.message, true); } done(); };
+    const riga = (c) => { const r = consensoFirmato(meta, c.id), f = r && p.files.find((x) => x.name === r.file);
+      return h("li", { class: "consrow" },
+        h("span", { class: "consnome" }, c.nomeBreve),
+        h("span", { class: "consstato " + (r ? "ok" : "no") }, r ? "✓ Firmato il " + itDate((r.firmatoIl || "").slice(0, 10)) : "Da firmare"),
+        h("span", { class: "btnrow" },
+          r && f ? h("button", { class: "btn small", onclick: () => anteprima(p, f) }, "👁 Apri") : null,
+          !r ? h("button", { class: "btn small", onclick: () => scarica(c) }, "📄 Scarica PDF") : null,
+          h("a", { class: "btn small", href: "#/consenso/" + pk + "/" + c.id }, r ? "Rifai" : "✍️ Firma PDF"))); };
     box.replaceChildren(h("h4", {}, "Consensi"),
-      h("div", { class: "kvs" }, CONSENSI.map((c) => { const r = rec(c.id);
-        return h("div", { class: "kv" }, h("span", { class: "k" }, c.nomeBreve),
-          r ? h("span", {}, r.stato === "firmato" ? "✓ firmato il " + itDate((r.firmatoIl || "").slice(0, 10)) : "da firmare", " ", h("a", { class: "btn small", href: "#/consenso/" + pk + "/" + c.id }, r.stato === "firmato" ? "Rifai" : "✍️ Fai firmare")) : h("span", { class: "muted" }, "non creato")); })),
-      h("div", { class: "btnrow wrap" },
-        mancanti ? h("button", { class: "btn small", onclick: () => lavora("Creo i consensi…", (done) => creaConsensi(p, done)) }, "Crea consensi") : null,
-        daFirmare ? h("button", { class: "btn small", onclick: () => lavora("Aggiorno i consensi…", () => aggiornaConsensi(p)) }, "Aggiorna con i dati attuali") : null));
+      daFirmare && manca.length ? h("p", { class: "consalert" }, "⚠︎ Mancano dati del paziente: " + manca.join(", ") + ". Completali prima della firma: nel consenso compaiono come “DA COMPILARE”.") : "",
+      h("ul", { class: "files" }, CONSENSI.map(riga)),
+      h("p", { class: "muted small" }, "Il PDF si crea solo quando lo scarichi o lo fai firmare, con i dati del paziente di quel momento. Per il link usa “📨 Richiedi dati”."));
   };
   loadMeta(p).then(show);
   return box;
@@ -1430,12 +1398,14 @@ function viewConsenso(pk, id) {
       if (x.txt !== undefined) return grassetto(x.txt).map((s) => (s.bold ? h("b", {}, s.text) : s.text));
       if (x.c) { const inp = h("input", { type: "checkbox", onchange: (e) => { scelte[x.c] = e.target.checked; if (e.target.checked) for (const o of gruppo(x.c) || []) if (o !== x.c) { scelte[o] = false; const el = sec.querySelector(`input[data-c="${o}"]`); if (el) el.checked = false; } } });
         inp.dataset.c = x.c; return h("label", { class: "conscheck" }, inp, " " + x.label); }
-      return h("input", { class: "consfield", value: x.val, placeholder: x.label, "aria-label": x.label, oninput: (e) => { scelte[x.t] = e.target.value; } });
+      return h("input", { class: "consfield" + (x.manca && !x.val ? " manca" : ""), value: x.val, placeholder: x.manca ? "⚠ manca: " + x.label : x.label, "aria-label": x.label, oninput: (e) => { scelte[x.t] = e.target.value; } });
     })));
     sec.replaceChildren(
       h("h2", {}, def.titolo), h("p", { class: "muted" }, "Paziente: " + patientFullName(p, meta)),
       manca.length ? h("a", { class: "banner", href: "#/p/" + encodeURIComponent(p.path) }, "⚠︎ Mancano: " + manca.join(", ") + ". Completa prima i dati del paziente › ") : "",
       rec && rec.stato === "firmato" ? h("p", { class: "banner" }, "Già firmato il " + itDate((rec.firmatoIl || "").slice(0, 10)) + ". Se firmi di nuovo, il file firmato viene sostituito (OneDrive conserva la versione precedente).") : "",
+      h("div", { class: "consdati" }, h("b", {}, "Dati del paziente nel PDF"),
+        ANAG_DOC.map(([k, l]) => h("div", { class: "kv" }, h("span", { class: "k" }, k === "nascita" ? etichettaNascita(a.sesso) : k === "luogoNascita" ? etichettaLuogoNato(a.sesso) : l), a[k] ? h("span", {}, k === "nascita" ? itDate(a[k]) : a[k]) : h("span", { class: "consmanca" }, "(!) DA COMPILARE")))),
       h("div", { class: "conswrap" }, righe),
       h("div", { class: "btnrow" },
         h("a", { class: "btn", href: "#/p/" + encodeURIComponent(p.path) }, "Annulla"),
@@ -1447,7 +1417,7 @@ function viewConsenso(pk, id) {
           const done = busy("Salvo il consenso firmato…");
           try { const items = await scriviConsenso(p, meta, def, { ...scelte }, { dataUrl: r.dataUrl, quando }); await saveMeta(p, meta); afterSave(p, items); done(); toast("Consenso firmato e salvato"); location.hash = "#/p/" + encodeURIComponent(p.path); }
           catch (e) { done(); toast("Errore: " + e.message, true); }
-        } }, "✍️ Fai firmare")));
+        } }, "✍️ Firma PDF")));
   });
   return sec;
 }
@@ -1536,7 +1506,7 @@ function cardAnagrafica(p) {
         h("button", { class: "btn", onclick: () => show(meta) }, "Annulla"),
         h("button", { class: "btn primary", onclick: async () => {
           const done = busy("Salvo…");
-          try { meta.anagrafica = a; await saveMeta(p, meta); toast("Dati salvati"); aggiornaConsensi(p).catch((e) => toast("Dati salvati, ma i consensi non si sono aggiornati: " + e.message, true)); } catch (e) { toast("Errore: " + e.message, true); }
+          try { meta.anagrafica = a; await saveMeta(p, meta); toast("Dati salvati"); } catch (e) { toast("Errore: " + e.message, true); }
           done(); show(meta);
         } }, "Salva")));
     verifica();

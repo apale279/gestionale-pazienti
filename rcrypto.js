@@ -36,3 +36,18 @@ export async function decifra(priv, testo) {
   return new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv }, aes, ct));
 }
 export const decifraTesto = async (priv, testo) => new TextDecoder().decode(await decifra(priv, testo));
+
+// ---- cifratura con una chiave che sta SOLO nel link (dopo il "#", che il browser non invia ad alcun server) ----
+// Serve a far arrivare al paziente anche dati suoi (intestazione del consenso) senza che la cassetta possa leggerli.
+export const nuovaChiaveLink = () => b64u(globalThis.crypto.getRandomValues(new Uint8Array(32)));
+export async function cifraConChiave(chiave, testo) {
+  const k = await subtle.importKey("raw", unb64u(chiave), { name: "AES-GCM" }, false, ["encrypt"]);
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv }, k, new TextEncoder().encode(testo)));
+  return b64u(iv) + "." + b64u(ct);
+}
+export async function decifraConChiave(chiave, enc) {
+  const [iv, ct] = String(enc).split(".");
+  const k = await subtle.importKey("raw", unb64u(chiave), { name: "AES-GCM" }, false, ["decrypt"]);
+  return new TextDecoder().decode(await subtle.decrypt({ name: "AES-GCM", iv: unb64u(iv) }, k, unb64u(ct)));
+}
