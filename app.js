@@ -1173,26 +1173,47 @@ async function eventDialog(p, f) {
 }
 function cardEventi(p) {
   const box = h("div", { class: "card" }, h("h4", {}, "Eventi"), h("div", { class: "spinner" }));
-  const aperti = new Set(); // eventi con l'elenco file aperto
+  // Finestra dell'evento: nome e data, note libere, file collegati, e i pulsanti Chiudi evento / Elimina.
+  const apri = (meta, e, byRel) => {
+    const w = { titolo: e.titolo, data: e.data, note: e.note || "", files: [...e.files] }; // copia di lavoro: si applica solo con "Salva"
+    const applica = () => { e.titolo = w.titolo.trim() || e.titolo; e.data = w.data; e.note = w.note; e.files = w.files; if (!e.note.trim()) delete e.note; };
+    const tit = h("input", { value: w.titolo, autocomplete: "off", oninput: (x) => { w.titolo = x.target.value; } });
+    const data = h("input", { type: "date", value: w.data, oninput: (x) => { w.data = x.target.value; } });
+    const note = h("textarea", { rows: 5, value: w.note, placeholder: "Note libere su questo evento…", oninput: (x) => { w.note = x.target.value; } });
+    const elenco = h("ul", { class: "files" });
+    const aggiorna = () => elenco.replaceChildren(...(w.files.length ? w.files.map((r) => { const f = byRel.get(r);
+      return h("li", { class: "frow" },
+        f ? h("button", { class: "file", onclick: () => openFile(f) }, h("span", { class: "ficon" }, icon(f.name)), h("span", { class: "fbody" }, h("span", { class: "fname" }, f.name), h("span", { class: "fmeta" }, f.date ? itDate(f.date) : "")))
+          : h("span", { class: "file muted small" }, r + " (non trovato: spostato o rinominato?)"),
+        h("button", { class: "btn small appbtn", title: "Scollega dall'evento", onclick: () => { w.files = w.files.filter((x) => x !== r); aggiorna(); } }, "✕"));
+    }) : [h("li", { class: "plain muted small" }, "Nessun file collegato. Usa 🏷 accanto a un documento, oppure scegli l'evento quando crei o allegi un file.")]));
+    aggiorna();
+    let close;
+    const chiudiEvento = () => { applica(); e.chiuso = !e.chiuso; close(); save(meta, e.chiuso ? "Evento chiuso" : "Evento riaperto"); };
+    const elimina = () => {
+      const c2 = modal("Elimina evento", h("p", {}, `Elimino l'evento “${e.titolo}”? I file collegati restano nella cartella del paziente: si scollegano soltanto.`),
+        [h("button", { class: "btn", onclick: () => c2() }, "Annulla"),
+         h("button", { class: "btn primary", onclick: () => { c2(); close(); meta.eventi = meta.eventi.filter((x) => x !== e); save(meta, "Evento eliminato"); } }, "Elimina")]);
+    };
+    close = modal(e.titolo + (e.chiuso ? " (chiuso)" : ""),
+      h("div", { class: "evmodal" },
+        h("div", { class: "grid2" }, h("label", {}, "Evento", tit), h("label", {}, "Data", data)),
+        h("label", {}, "Note", note),
+        h("h4", {}, "File collegati"), elenco,
+        h("div", { class: "btnrow wrap" }, h("button", { class: "btn", onclick: chiudiEvento }, e.chiuso ? "Riapri evento" : "Chiudi evento"), h("button", { class: "btn", onclick: elimina }, "Elimina evento"))),
+      [h("button", { class: "btn", onclick: () => close() }, "Annulla"),
+       h("button", { class: "btn primary", onclick: () => { applica(); close(); save(meta, "Salvato"); } }, "Salva")]);
+  };
   const save = async (meta, ok) => { try { await saveMeta(p, meta); if (ok) toast(ok); } catch (e) { toast("Errore: " + e.message, true); } show(meta); };
   const show = (meta) => {
     const byRel = new Map(p.files.map((f) => [relPath(p, f.path), f]));
     const ordered = [...meta.eventi].sort((a, b) => (a.chiuso - b.chiuso) || (b.data || "").localeCompare(a.data || ""));
-    const row = (e) => {
-      const open = aperti.has(e.id);
-      return h("li", { class: "plain evrow" },
-        h("div", { class: "btnrow wrap" },
-          h("button", { class: "file", onclick: () => { open ? aperti.delete(e.id) : aperti.add(e.id); show(meta); } },
-            h("span", { class: "fbody" }, h("span", { class: "fname" }, (open ? "▾ " : "▸ ") + e.titolo), h("span", { class: "fmeta" }, `${itDate(e.data)} · ${e.chiuso ? "chiuso" : "aperto"} · ${e.files.length} file`))),
-          h("button", { class: "btn small", onclick: () => { e.chiuso = !e.chiuso; save(meta); } }, e.chiuso ? "Riapri" : "Chiudi"),
-          h("button", { class: "btn small", onclick: () => {
-            const close = modal("Elimina evento", h("p", {}, `Elimino l'evento “${e.titolo}”? I file collegati restano nella cartella del paziente: si scollegano soltanto.`),
-              [h("button", { class: "btn", onclick: () => close() }, "Annulla"),
-               h("button", { class: "btn primary", onclick: () => { close(); meta.eventi = meta.eventi.filter((x) => x !== e); save(meta, "Evento eliminato"); } }, "Elimina")]);
-          } }, "Elimina")),
-        open ? (e.files.length ? h("ul", { class: "files" }, e.files.map((r) => { const f = byRel.get(r);
-          return f ? fileRow(f, true, p) : h("li", { class: "plain muted small" }, r + " (file non trovato: spostato o rinominato?)"); })) : h("p", { class: "muted small" }, "Nessun file collegato. Usa 🏷 accanto a un documento, oppure scegli l'evento quando crei o allegi un file.")) : null);
-    };
+    // Elenco compatto: una riga per evento (nome, data, stato, numero di file). Il tocco apre la finestra con note e file.
+    const row = (e) => h("li", { class: "plain evrow" },
+      h("button", { class: "file", onclick: () => apri(meta, e, byRel) },
+        h("span", { class: "ficon" }, e.chiuso ? "✔️" : "🩺"),
+        h("span", { class: "fbody" }, h("span", { class: "fname" }, e.titolo),
+          h("span", { class: "fmeta" }, [itDate(e.data), e.chiuso ? "chiuso" : "aperto", e.files.length + " file",(e.note || "").trim() ? "con note" : ""].filter(Boolean).join(" · ")))));
     box.replaceChildren(h("h4", {}, "Eventi"),
       ordered.length ? h("ul", { class: "files" }, ordered.map(row)) : h("p", { class: "muted small" }, "Nessun evento. Un evento (es. “Febbre”) raggruppa i documenti di un episodio acuto."),
       h("button", { class: "btn small", onclick: () => nuovo(meta) }, "+ Nuovo evento"));
@@ -1205,7 +1226,7 @@ function cardEventi(p) {
       h("div", { class: "grid2" }, h("label", {}, "Evento", tit), h("label", {}, "Data", data)),
       h("div", { class: "btnrow" },
         h("button", { class: "btn", onclick: () => show(meta) }, "Annulla"),
-        h("button", { class: "btn primary", onclick: () => { if (!ev.titolo.trim()) return toast("Scrivi il nome dell'evento", true); ev.titolo = ev.titolo.trim(); meta.eventi.push(ev); aperti.add(ev.id); save(meta, "Evento creato"); } }, "Crea")));
+        h("button", { class: "btn primary", onclick: () => { if (!ev.titolo.trim()) return toast("Scrivi il nome dell'evento", true); ev.titolo = ev.titolo.trim(); meta.eventi.push(ev); save(meta, "Evento creato"); } }, "Crea")));
     tit.focus();
   };
   loadMeta(p).then(show);
