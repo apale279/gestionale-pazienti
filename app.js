@@ -1247,13 +1247,13 @@ function campoScelta(label, opz, ph, dopo) {
     h("option", { value: "" }, "— non specificato —"), ...opz.map((o) => h("option", { value: o }, o)), h("option", { value: "__altro" }, "Altro (scrivi)…"));
   return { box: h("label", {}, label, opz.length ? sel : null, inp), get value() { return opz.length ? (sel.value === "__altro" ? inp.value.trim() : sel.value) : inp.value.trim(); } };
 }
-function pannelloFarmaci(d, cambiato, titolo = "Farmaci della ricetta") {
+function pannelloFarmaci(d, cambiato, titolo = "Farmaci della ricetta", bottone = "Aggiungi alla ricetta") {
   d.farmaci = d.farmaci || [];
   const elenco = h("ul", { class: "farmlist edit" });
   const mostra = () => elenco.replaceChildren(...d.farmaci.map((f, i) => h("li", {},
     h("div", { class: "fn" }, h("b", {}, f.nome), " " + [f.forma, f.dose, f.conf].filter(Boolean).join(" · ")),
     h("input", { class: "pos", value: f.pos || "", placeholder: "Posologia (es. 1 cp ogni 8 ore per 5 giorni)", oninput: (e) => { f.pos = e.target.value; cambiato(); } }),
-    h("button", { type: "button", class: "ibtn", title: "Togli dalla ricetta", "aria-label": "Togli dalla ricetta", onclick: () => { d.farmaci.splice(i, 1); mostra(); cambiato(); } }, "✕"))));
+    h("button", { type: "button", class: "ibtn", title: "Togli dall'elenco", "aria-label": "Togli dall'elenco", onclick: () => { d.farmaci.splice(i, 1); mostra(); cambiato(); } }, "✕"))));
   const cerca = h("input", { type: "search", placeholder: "Cerca principio attivo o nome commerciale (es. paracetamolo, Tachipirina)", autocomplete: "off" });
   const risultati = h("div", { class: "optlist" }), scheda = h("div", {}), fonte = h("p", { class: "muted small" });
   const apri = (f, nomeManuale) => { // f = principio attivo dell'elenco; null = farmaco scritto a mano
@@ -1276,7 +1276,7 @@ function pannelloFarmaci(d, cambiato, titolo = "Farmaci della ricetta") {
           const nome = nomeIn.value.trim(); if (!nome) return toast("Scrivi il nome del farmaco.");
           d.farmaci.push({ nome, forma: formaC.value, dose: doseC.value, conf: confC.value, pos: pos.value.trim(), ...(f && f.a ? { atc: f.a } : {}) });
           scheda.replaceChildren(); cerca.value = ""; mostra(); cambiato();
-        } }, "Aggiungi alla ricetta"))));
+        } }, bottone))));
     if (!f) nomeIn.focus();
   };
   const risultatiDa = async () => {
@@ -1439,7 +1439,7 @@ function cardSanitari(p) {
     const area = (k, l) => h("label", {}, l, h("textarea", { rows: 3, value: s[k] || "", oninput: (e) => { s[k] = e.target.value; } }));
     const ter = { farmaci: (s.terapiaFarmaci || []).map((x) => ({ ...x })) };
     box.replaceChildren(h("h4", {}, "Dati sanitari"),
-      ...SANITARI_FIELDS.flatMap(([k, l]) => k === "terapia" ? [pannelloFarmaci(ter, () => {}, "Terapia: farmaci dall'elenco AIFA"), area(k, "Terapia: altri farmaci e note")] : [area(k, l)]),
+      ...SANITARI_FIELDS.flatMap(([k, l]) => k === "terapia" ? [pannelloFarmaci(ter, () => {}, "Terapia: farmaci dall'elenco AIFA", "Aggiungi alla terapia"), area(k, "Terapia: altri farmaci e note")] : [area(k, l)]),
       h("div", { class: "btnrow" },
         h("button", { class: "btn", onclick: () => show(meta) }, "Annulla"),
         h("button", { class: "btn primary", onclick: async () => {
