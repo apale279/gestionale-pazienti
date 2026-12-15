@@ -384,7 +384,7 @@ function viewPatient(key) {
         h("button", { class: "btn", onclick: () => scanFlow(p) }, "📷 Scatta foto"),
         matchMedia("(pointer: coarse)").matches ? null : h("button", { class: "btn", onclick: () => qrFlow(p) }, "📲 Foto dal telefono"),
       )),
-    cardAnagrafica(p), cardNote(p),
+    cardAnagrafica(p), cardSanitari(p), cardNote(p),
     S.sc.namesOnly ? h("div", { class: "card" }, h("h4", {}, "Documenti"), h("div", { class: "spinner" })) :
     p.loadError ? h("div", { class: "card" }, h("p", {}, "⚠︎ Non sono riuscito a leggere i documenti di questo paziente. Premi ⟳ in alto per riprovare.")) :
     p.files.length ? keys.map((k) => h("div", { class: "card" },
@@ -974,10 +974,10 @@ const bmcPath = () => join(CONFIG.rootPath, CONFIG.appFolder, "bmc.json");
 function loadMeta(p) {
   if (!S.meta[p.path]) {
     S.meta[p.path] = (async () => {
-      const meta = { id: "", anagrafica: {}, readError: "" };
+      const meta = { id: "", anagrafica: {}, sanitari: {}, readError: "" };
       try {
         const m = await S.drive.readJson(metaPath(p));
-        if (m) { meta.id = m.id || ""; meta.anagrafica = { ...(m.anagrafica || {}) }; }
+        if (m) { meta.id = m.id || ""; meta.anagrafica = { ...(m.anagrafica || {}) }; meta.sanitari = { ...(m.sanitari || {}) }; }
       } catch (e) { console.warn("anagrafica", e); meta.readError = e.message; delete S.meta[p.path]; }
       return meta;
     })();
@@ -988,8 +988,10 @@ async function saveMeta(p, meta) {
   // Se la lettura dei dati esistenti è fallita, NON si salva: si rischierebbe di sovrascriverli con un file vuoto.
   if (meta.readError) throw new Error("Non riesco a leggere i dati esistenti (" + meta.readError + "). Aggiorna la pagina e riprova.");
   if (!meta.id) meta.id = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
-  await S.drive.writeJson(metaPath(p), { id: meta.id, anagrafica: meta.anagrafica });
+  await S.drive.writeJson(metaPath(p), { id: meta.id, anagrafica: meta.anagrafica, sanitari: meta.sanitari || {} });
 }
+// Dati sanitari: stessa scheda nascosta ".paziente.json" dell'anagrafica.
+const SANITARI_FIELDS = [["fisiologica", "Anamnesi fisiologica"], ["allergie", "Allergie"], ["apr", "APR (anamnesi patologica remota)"], ["terapia", "Terapia"]];
 const patientFullName = (p, meta) => {
   const a = (meta && meta.anagrafica) || {};
   return [a.cognome, a.nome].filter(Boolean).join(" ").trim() || p.name;
@@ -1077,6 +1079,32 @@ function cardAnagrafica(p) {
           done(); show(meta);
         } }, "Salva")));
     verifica();
+  };
+  loadMeta(p).then(show);
+  return box;
+}
+
+function cardSanitari(p) {
+  const box = h("div", { class: "card" }, h("h4", {}, "Dati sanitari"), h("div", { class: "spinner" }));
+  const show = (meta) => {
+    const s = meta.sanitari || {};
+    const rows = SANITARI_FIELDS.filter(([k]) => (s[k] || "").trim()).map(([k, l]) => h("div", { class: "kv" }, h("span", { class: "k" }, l), h("span", { style: "white-space:pre-wrap" }, s[k])));
+    box.replaceChildren(h("h4", {}, "Dati sanitari"),
+      rows.length ? h("div", { class: "kvs" }, rows) : h("p", { class: "muted small" }, "Nessun dato inserito."),
+      h("button", { class: "btn small", onclick: () => edit(meta) }, rows.length ? "Modifica" : "Inserisci dati"));
+  };
+  const edit = (meta) => {
+    const s = { ...(meta.sanitari || {}) };
+    const area = (k, l) => h("label", {}, l, h("textarea", { rows: 3, value: s[k] || "", oninput: (e) => { s[k] = e.target.value; } }));
+    box.replaceChildren(h("h4", {}, "Dati sanitari"),
+      ...SANITARI_FIELDS.map(([k, l]) => area(k, l)),
+      h("div", { class: "btnrow" },
+        h("button", { class: "btn", onclick: () => show(meta) }, "Annulla"),
+        h("button", { class: "btn primary", onclick: async () => {
+          const done = busy("Salvo…");
+          try { meta.sanitari = s; await saveMeta(p, meta); toast("Dati salvati"); } catch (e) { toast("Errore: " + e.message, true); }
+          done(); show(meta);
+        } }, "Salva")));
   };
   loadMeta(p).then(show);
   return box;
