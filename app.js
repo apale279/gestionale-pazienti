@@ -324,23 +324,77 @@ async function saveEditData(p, fileName, kind, d) {
   catch (e) { console.warn("dati di modifica non salvati", e); toast("Documento salvato, ma non potrai riaprirlo per modificarlo: " + e.message, true); }
   delete S.editNames[p.path];
 }
+// ---- Lettura di un Word fatto dal gestionale (per i documenti salvati prima dei "dati di modifica") ----
+// Un .docx è uno zip: si legge solo "word/document.xml" e se ne ricava titolo, paziente, data e testo.
+async function leggiPartiZip(buf, nomeParte) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf);
+  let e = u8.length - 22; while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error("non è un file Word");
+  const n = dv.getUint16(e + 10, true); let off = dv.getUint32(e + 16, true);
+  for (let i = 0; i < n && dv.getUint32(off, true) === 0x02014b50; i++) {
+    const metodo = dv.getUint16(off + 10, true), csize = dv.getUint32(off + 20, true);
+    const nl = dv.getUint16(off + 28, true), el = dv.getUint16(off + 30, true), cl = dv.getUint16(off + 32, true), lho = dv.getUint32(off + 42, true);
+    if (new TextDecoder().decode(u8.subarray(off + 46, off + 46 + nl)) === nomeParte) {
+      const ini = lho + 30 + dv.getUint16(lho + 26, true) + dv.getUint16(lho + 28, true);
+      const dati = u8.subarray(ini, ini + csize);
+      if (metodo === 0) return new TextDecoder().decode(dati);
+      if (typeof DecompressionStream === "undefined") throw new Error("questo browser non sa leggere il file");
+      return new TextDecoder().decode(await new Response(new Blob([dati]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+    }
+    off += 46 + nl + el + cl;
+  }
+  throw new Error("contenuto del Word non trovato");
+}
+const deXml = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+function paragrafiDocx(xml) { // testo di ogni paragrafo del corpo (le tabelle di logo e timbro sono escluse)
+  const corpo = xml.replace(/<w:tbl>[\s\S]*?<\/w:tbl>/g, "");
+  return [...corpo.matchAll(/<w:p[ >][\s\S]*?<\/w:p>|<w:p\/>/g)]
+    .map((m) => deXml([...m[0].matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:tab\/>/g)].map((t) => (t[1] === undefined ? "\t" : t[1])).join("")));
+}
+function datiDaParagrafi(par, fileName) {
+  const iP = par.findIndex((t) => /^Paziente: /.test(t));
+  const iD = par.findIndex((t, i) => i > iP && /^Data: \d{2}\/\d{2}\/\d{4}$/.test(t));
+  if (iP < 0 || iD < 0) throw new Error("non ha la forma dei documenti del gestionale");
+  const dataIt = par[iD].slice(6), [g, m, a] = dataIt.split("/");
+  let iF = par.length; // riga finale "luogo, data": l'ultima che finisce con la data
+  for (let i = par.length - 1; i > iD; i--) if (par[i] === dataIt || par[i].endsWith(", " + dataIt)) { iF = i; break; }
+  const titoloDoc = par.slice(0, iP).filter(Boolean).pop() || "";
+  const dalNome = (fileName.match(/^\d{4}_\d{2}_\d{2}_([^_]+)_/) || [])[1] || "";
+  const tipo = CONFIG.docTypes.find((t) => sanitizeName(t) === dalNome) || CONFIG.docTypes.find((t) => t.toUpperCase() === titoloDoc) || CONFIG.docTypes[0];
+  return {
+    tipo, data: `${a}-${m}-${g}`, titolo: titoloDoc && titoloDoc !== tipo.toUpperCase() ? titoloDoc : "",
+    testo: par.slice(iD + 1, iF).join("\n"), paziente: par[iP].slice(10),
+    extraLines: par.slice(iP + 1, iD).map((t) => { const k = t.indexOf(": "); return k > 0 ? [t.slice(0, k), t.slice(k + 2)] : null; }).filter(Boolean),
+  };
+}
+async function importaDocx(p, fileName) {
+  const blob = await S.drive.blob(join(p.path, fileName));
+  const xml = await leggiPartiZip(await blob.arrayBuffer(), "word/document.xml");
+  return datiDaParagrafi(paragrafiDocx(xml), fileName);
+}
+const nomeDelGestionale = (n) => { const m = n.match(/^\d{4}_\d{2}_\d{2}_([^_]+)_/); return !!m && CONFIG.docTypes.some((t) => sanitizeName(t) === m[1]); };
 // Apre il documento nel modulo di creazione, con i dati salvati.
 function viewEditDoc(key, fileName) {
   const p = patientByKey(key);
   const box = h("section", {}, h("div", { class: "card" }, h("div", { class: "spinner" })));
   if (!p) return h("section", { class: "card" }, h("p", {}, "Paziente non trovato."), h("a", { class: "btn", href: "#/" }, "Torna all'elenco"));
   const back = h("a", { class: "btn", href: "#/p/" + encodeURIComponent(p.path) }, "Torna al paziente");
-  S.drive.readJson(editPath(p, fileName)).then((rec) => {
-    if (!rec || !rec.d) return box.replaceChildren(h("div", { class: "card" }, h("p", {}, "Non ho i dati per modificare questo documento: è stato creato fuori dal gestionale, oppure il file è stato rinominato."), back));
-    box.replaceChildren(...viewNewDoc(key, { fileName, d: rec.d }).childNodes);
+  S.drive.readJson(editPath(p, fileName)).then(async (rec) => {
+    let d = rec && rec.d, letto = false;
+    if (!d) { // documento fatto prima dei "dati di modifica": si rilegge il testo dal file Word
+      try { d = await importaDocx(p, fileName); letto = true; }
+      catch (e) { return box.replaceChildren(h("div", { class: "card" }, h("p", {}, "Non riesco a leggere questo documento per modificarlo: " + e.message + ". Se è stato creato fuori dal gestionale o è stato cambiato in Word, va rifatto o modificato in Word."), back)); }
+    }
+    box.replaceChildren(...viewNewDoc(key, { fileName, d }).childNodes);
+    if (letto) toast("Testo letto dal file Word: controllalo prima di salvare.");
   }).catch((e) => box.replaceChildren(h("div", { class: "card" }, h("p", {}, "Errore: " + e.message), back)));
   return box;
 }
 function fileRow(f, withMeta = true, p = null) {
   const ap = appLink(f);
-  const ed = p && p.group !== "BMC" && /\.docx$/i.test(f.name) // solo pazienti dello Studio
+  const ed = p && p.group !== "BMC" && !f.sub && /\.docx$/i.test(f.name) // solo pazienti dello Studio, file nella cartella principale
     ? h("a", { class: "btn small appbtn", style: "display:none", title: "Riapri il documento e modificalo", href: "#/modifica/" + encodeURIComponent(p.path) + "/" + encodeURIComponent(f.name) }, "✎ Modifica") : null;
-  if (ed) editableNames(p).then((s) => { if (s.has(f.name)) ed.style.display = ""; });
+  if (ed) editableNames(p).then((s) => { if (s.has(f.name) || nomeDelGestionale(f.name)) ed.style.display = ""; }); // dati salvati, oppure nome fatto dal gestionale (si rilegge il Word)
   // Eventi: etichetta con il nome dell'evento e tasto per collegare il file (solo pazienti dello Studio)
   const tag = h("span", { class: "fmeta" });
   const evBtn = p && p.group !== "BMC" ? h("button", { class: "btn small appbtn", title: "Collega a un evento", onclick: () => eventDialog(p, f) }, "🏷") : null;
@@ -1179,7 +1233,7 @@ function cardEventi(p) {
     const applica = () => { e.titolo = w.titolo.trim() || e.titolo; e.data = w.data; e.note = w.note; e.files = w.files; if (!e.note.trim()) delete e.note; };
     const tit = h("input", { value: w.titolo, autocomplete: "off", oninput: (x) => { w.titolo = x.target.value; } });
     const data = h("input", { type: "date", value: w.data, oninput: (x) => { w.data = x.target.value; } });
-    const note = h("textarea", { rows: 5, value: w.note, placeholder: "Note libere su questo evento…", oninput: (x) => { w.note = x.target.value; } });
+    const note = h("textarea", { class: "evnote", rows: 9, value: w.note, placeholder: "Note libere su questo evento…", oninput: (x) => { w.note = x.target.value; } });
     const elenco = h("ul", { class: "files" });
     const aggiorna = () => elenco.replaceChildren(...(w.files.length ? w.files.map((r) => { const f = byRel.get(r);
       return h("li", { class: "frow" },
@@ -1203,6 +1257,7 @@ function cardEventi(p) {
         h("div", { class: "btnrow wrap" }, h("button", { class: "btn", onclick: chiudiEvento }, e.chiuso ? "Riapri evento" : "Chiudi evento"), h("button", { class: "btn", onclick: elimina }, "Elimina evento"))),
       [h("button", { class: "btn", onclick: () => close() }, "Annulla"),
        h("button", { class: "btn primary", onclick: () => { applica(); close(); save(meta, "Salvato"); } }, "Salva")]);
+    elenco.closest(".modal")?.classList.add("wide"); // finestra più larga: note e file hanno spazio
   };
   const save = async (meta, ok) => { try { await saveMeta(p, meta); if (ok) toast(ok); } catch (e) { toast("Errore: " + e.message, true); } show(meta); };
   const show = (meta) => {
