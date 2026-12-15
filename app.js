@@ -84,7 +84,11 @@ const byNameIt = (a, b) => a.name.localeCompare(b.name, "it");
 // Aggiornamenti locali immediati (l'utente non aspetta la rilettura di OneDrive, che avviene poi in background)
 function patchScan(fn) { if (S.raw) fn(S.raw); if (S.sc && S.sc !== S.raw) fn(S.sc); }
 function addLocalFiles(p, items) {
-  for (const it of items.filter(Boolean)) p.files.push({ ...it, sub: "", date: fileDate(it.name, it.modified) });
+  const nuovi = items.filter(Boolean);
+  const percorsi = new Set(nuovi.map((it) => it.path));
+  p.files = p.files.filter((f) => !percorsi.has(f.path)); // un file sovrascritto (stesso nome) sostituisce quello vecchio, non si duplica
+  for (const f of percorsi) shareCache.delete(f); // e la copia ricordata per "Condividi" non vale più
+  for (const it of nuovi) p.files.push({ ...it, sub: "", date: fileDate(it.name, it.modified) });
   p.files.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
   p.lastDate = p.files.length ? p.files[0].date : "";
 }
