@@ -841,7 +841,7 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
   });
   if (p.group !== "BMC") loadMeta(p).then((meta) => {
     const s = meta.sanitari || {};
-    SANITARI_FIELDS.forEach(([k]) => { sanVal[k] = unaRiga(s[k] || ""); });
+    SANITARI_FIELDS.forEach(([k]) => { sanVal[k] = unaRiga(sanitariValore(s, k)); });
     if (edit) SANITARI_FIELDS.forEach(([k, l]) => { const r = ta.value.split("\n").find((x) => x.startsWith("*" + l + ":*")); if (r) sanRighe[k] = r; }); // voci già riportate nel testo
     sanBox.replaceChildren(h("div", { class: "muted small full" }, "Dati sanitari da riportare nel testo (poi li puoi modificare):"), ...SANITARI_FIELDS.map(([k, l]) =>
       h("label", { class: "check" + (sanVal[k] || sanRighe[k] ? "" : " muted") }, h("input", { type: "checkbox", checked: !!sanRighe[k], disabled: !sanVal[k] && !sanRighe[k], onchange: (e) => sanToggle(k, l, e.target.checked) }), " " + l + (sanVal[k] || sanRighe[k] ? "" : " (vuoto)"))));
@@ -1247,7 +1247,7 @@ function campoScelta(label, opz, ph, dopo) {
     h("option", { value: "" }, "— non specificato —"), ...opz.map((o) => h("option", { value: o }, o)), h("option", { value: "__altro" }, "Altro (scrivi)…"));
   return { box: h("label", {}, label, opz.length ? sel : null, inp), get value() { return opz.length ? (sel.value === "__altro" ? inp.value.trim() : sel.value) : inp.value.trim(); } };
 }
-function pannelloFarmaci(d, cambiato) {
+function pannelloFarmaci(d, cambiato, titolo = "Farmaci della ricetta") {
   d.farmaci = d.farmaci || [];
   const elenco = h("ul", { class: "farmlist edit" });
   const mostra = () => elenco.replaceChildren(...d.farmaci.map((f, i) => h("li", {},
@@ -1292,7 +1292,7 @@ function pannelloFarmaci(d, cambiato) {
   cerca.addEventListener("input", risultatiDa);
   cerca.addEventListener("focus", () => { farmaciDb().catch(() => {}); });
   mostra();
-  return h("div", { class: "card subtle farmbox" }, h("h4", {}, "Farmaci della ricetta"), elenco, cerca, risultati, scheda,
+  return h("div", { class: "card subtle farmbox" }, h("h4", {}, titolo), elenco, cerca, risultati, scheda,
     h("button", { type: "button", class: "btn small", onclick: () => apri(null, cerca.value.trim()) }, "Non lo trovo: lo scrivo a mano"), fonte);
 }
 // Elenco dei farmaci già prescritti al paziente (si aggiorna da solo quando salvi una "Ricetta farmaci").
@@ -1321,6 +1321,13 @@ function cardFarmaci(p) {
   };
   loadMeta(p).then(disegna);
   return box;
+}
+// Terapia = farmaci scelti dall'elenco (terapiaFarmaci) + testo libero già presente (che vale come "altri farmaci").
+const rigaFarmaco = (x) => [x.nome, x.forma && x.forma.toLowerCase(), x.dose].filter(Boolean).join(" ") + (x.conf ? ` – ${x.conf}` : "") + (x.pos ? ` – ${x.pos}` : "");
+function sanitariValore(s, k) {
+  const v = (s[k] || "").trim();
+  if (k !== "terapia") return v;
+  return [...(s.terapiaFarmaci || []).map(rigaFarmaco), v].filter(Boolean).join("\n");
 }
 // Dati sanitari: stessa scheda nascosta ".paziente.json" dell'anagrafica.
 const SANITARI_FIELDS = [["fisiologica", "Anamnesi fisiologica"], ["allergie", "Allergie"], ["apr", "APR (anamnesi patologica remota)"], ["terapia", "Terapia"]];
@@ -1420,9 +1427,9 @@ function cardSanitari(p) {
   const box = h("div", { class: "card" }, h("h4", {}, "Dati sanitari"), h("div", { class: "spinner" }));
   const show = (meta) => {
     const s = meta.sanitari || {};
-    const any = SANITARI_FIELDS.some(([k]) => (s[k] || "").trim());
+    const any = SANITARI_FIELDS.some(([k]) => sanitariValore(s, k));
     // i quattro campi si vedono sempre, anche vuoti (nei file dei pazienti non si scrive nulla finché non inserisci qualcosa)
-    const rows = SANITARI_FIELDS.map(([k, l]) => { const v = (s[k] || "").trim(); return h("div", { class: "kv" }, h("span", { class: "k" }, l), v ? h("span", { style: "white-space:pre-wrap" }, v) : h("span", { class: "muted" }, "—")); });
+    const rows = SANITARI_FIELDS.map(([k, l]) => { const v = sanitariValore(s, k); return h("div", { class: "kv" }, h("span", { class: "k" }, l), v ? h("span", { style: "white-space:pre-wrap" }, v) : h("span", { class: "muted" }, "—")); });
     box.replaceChildren(h("h4", {}, "Dati sanitari"),
       h("div", { class: "kvs" }, rows),
       h("button", { class: "btn small", onclick: () => edit(meta) }, any ? "Modifica" : "Inserisci dati"));
@@ -1430,13 +1437,14 @@ function cardSanitari(p) {
   const edit = (meta) => {
     const s = { ...(meta.sanitari || {}) };
     const area = (k, l) => h("label", {}, l, h("textarea", { rows: 3, value: s[k] || "", oninput: (e) => { s[k] = e.target.value; } }));
+    const ter = { farmaci: (s.terapiaFarmaci || []).map((x) => ({ ...x })) };
     box.replaceChildren(h("h4", {}, "Dati sanitari"),
-      ...SANITARI_FIELDS.map(([k, l]) => area(k, l)),
+      ...SANITARI_FIELDS.flatMap(([k, l]) => k === "terapia" ? [pannelloFarmaci(ter, () => {}, "Terapia: farmaci dall'elenco AIFA"), area(k, "Terapia: altri farmaci e note")] : [area(k, l)]),
       h("div", { class: "btnrow" },
         h("button", { class: "btn", onclick: () => show(meta) }, "Annulla"),
         h("button", { class: "btn primary", onclick: async () => {
           const done = busy("Salvo…");
-          try { meta.sanitari = s; await saveMeta(p, meta); toast("Dati salvati"); } catch (e) { toast("Errore: " + e.message, true); }
+          try { if (ter.farmaci.length) s.terapiaFarmaci = ter.farmaci; else delete s.terapiaFarmaci; meta.sanitari = s; await saveMeta(p, meta); toast("Dati salvati"); } catch (e) { toast("Errore: " + e.message, true); }
           done(); show(meta);
         } }, "Salva")));
   };
