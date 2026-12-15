@@ -106,7 +106,7 @@ export function creaRichieste(c) {
   function invio(p, meta, voce) {
     const nome = S.st.profile.nome || "il suo medico";
     const cosa = [voce.campi.length ? "compilare i suoi dati" : "", voce.consensi.length ? "leggere e firmare " + (voce.consensi.length > 1 ? "i consensi" : "il consenso") + " (" + voce.consensi.map((x) => x.nome).join(", ") + ")" : ""].filter(Boolean).join(" e ");
-    const ta = h("textarea", { rows: 8, value: ["Buongiorno, sono " + nome + ".", `Le chiedo di ${cosa} da questo link (ci vogliono pochi minuti):`, urlRichiesta(voce), "Il link vale per 14 giorni. Grazie."].join("\n") });
+    const ta = h("textarea", { rows: 8, value: ["Buongiorno, sono " + nome + ".", `Le chiedo di ${cosa} da questo link (ci vogliono pochi minuti):`, urlRichiesta(voce), "Il link vale 48 ore e si può usare una sola volta. Grazie."].join("\n") });
     const tel = numeroWhatsApp((meta.anagrafica || {}).telefono), mail = (meta.anagrafica || {}).email || "";
     const close = modal("Link pronto: invialo al paziente", h("div", {},
       h("p", { class: "muted small" }, "Il messaggio si può modificare. L'invio lo fai tu dall'app che si apre."), ta,
