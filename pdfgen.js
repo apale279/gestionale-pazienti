@@ -76,10 +76,14 @@ export async function buildPdf(profile, d, layout) {
   body.push({ text: [{ text: "Paziente: ", bold: true }, d.paziente || ""], margin: [0, 0, 0, 3] });
   for (const [l, v] of d.extraLines || []) body.push({ text: [{ text: l + ": ", bold: true }, String(v)], margin: [0, 0, 0, 3] });
   body.push({ text: [{ text: "Data: ", bold: true }, itDate(d.data)], margin: [0, 0, 0, 12] });
-  for (const t of corpoDoc(d).split("\n")) body.push({ text: t ? grassetto(t).map((s) => ({ text: s.text, bold: s.bold, italics: s.italics, ...(s.underline ? { decoration: "underline" } : {}) })) : " ", alignment: L.justify ? "justify" : "left", margin: [0, 0, 0, 3] }); // stessa interlinea delle righe in alto: Invio = riga dopo, doppio Invio = riga vuota
+  const righeCorpo = corpoDoc(d).split("\n");
+  let ultima = null; // consenso: l'ultima frase ("Con la mia firma confermo…") resta unita alla firma, anche se va a pagina nuova
+  if (d.consenso && d.firmaPaz) { while (righeCorpo.length && !righeCorpo[righeCorpo.length - 1].trim()) righeCorpo.pop(); ultima = righeCorpo.pop(); }
+  for (const t of righeCorpo) body.push({ text: t ? grassetto(t).map((s) => ({ text: s.text, bold: s.bold, italics: s.italics, ...(s.underline ? { decoration: "underline" } : {}) })) : " ", alignment: L.justify ? "justify" : "left", margin: [0, 0, 0, 3] }); // stessa interlinea delle righe in alto: Invio = riga dopo, doppio Invio = riga vuota
 
   const sig = [];
   if (d.consenso) {
+    if (ultima) sig.push({ text: grassetto(ultima).map((x) => ({ text: x.text, bold: x.bold, italics: x.italics })), margin: [0, 10, 0, 0] });
     sig.push({ text: firmaPazRiga(d), margin: [0, 14, 0, 4], unbreakable: true });
     if (d.firmaPaz) sig.push({ image: d.firmaPaz, fit: [200 * PT, 80 * PT], margin: [0, 0, 0, 6] });
   }

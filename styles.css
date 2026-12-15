@@ -235,3 +235,12 @@ body.noscroll { overflow: hidden; }
 .consalert { margin: 6px 0; padding: 8px 10px; border-radius: 10px; background: #fdecea; color: #8a1f12; }
 .consdati { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
 .consmanca { color: #b3261e; font-weight: 600; }
+/* firma con lo schermo in orizzontale: tutto lo spazio al tratto, bottoni in una riga sola */
+@media (orientation: landscape) and (max-height: 520px) {
+  .signfull { gap: 4px; padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); }
+  .signhead { font-size: 15px; }
+  .signhint { display: none; }
+  .signarea { min-height: 0; }
+  .signbar { margin: 0; }
+  .signbar .btn { padding: 8px 14px; }
+}

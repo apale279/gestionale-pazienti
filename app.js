@@ -1226,6 +1226,7 @@ async function saveMeta(p, meta) {
   if (meta.consensi && meta.consensi.length) out.consensi = meta.consensi; // e per i consensi
   if (meta.richieste && meta.richieste.length) out.richieste = meta.richieste; // richieste al paziente in corso (link e chiavi)
   await S.drive.writeJson(metaPath(p), out);
+  document.dispatchEvent(new CustomEvent("metasalvata", { detail: p.path }));
 }
 
 // ---------- Ricetta farmaci: elenco AIFA (principio attivo → forme → dosaggi → confezioni) ----------
@@ -1346,7 +1347,7 @@ function sanitariValore(s, k) {
 // Nel file del paziente (.paziente.json, "consensi") restano solo i firmati: [{ id, file, stato:"firmato", firmatoIl, scelte }].
 function datiConsenso(p, meta, def, scelte, firma) {
   const a = meta.anagrafica || {};
-  const extraLines = ANAG_DOC.map(([k, l]) => [k === "nascita" ? etichettaNascita(a.sesso) : k === "luogoNascita" ? etichettaLuogoNato(a.sesso) : l, a[k] ? (k === "nascita" ? itDate(a[k]) : a[k]) : "(!) DA COMPILARE"]);
+  const extraLines = ANAG_DOC.filter(([k]) => a[k] || OBBLIGATORI_CONS.includes(k)).map(([k, l]) => [k === "nascita" ? etichettaNascita(a.sesso) : k === "luogoNascita" ? etichettaLuogoNato(a.sesso) : l, a[k] ? (k === "nascita" ? itDate(a[k]) : a[k]) : "(!) DA COMPILARE"]);
   return { tipo: "Consenso", nomeBreve: def.nomeBreve, titolo: def.titolo, data: todayISO(), paziente: patientFullName(p, meta), extraLines, sesso: a.sesso || "",
     testo: testoConsenso(def, contesto(a, S.st.profile), scelte, true), consenso: true, firmaPaz: firma ? firma.dataUrl : "", firmatoIl: firma ? firma.quando : "" };
 }
@@ -1360,7 +1361,8 @@ async function scriviConsenso(p, meta, def, scelte, firma) {
   return [up];
 }
 const consensoFirmato = (meta, id) => (meta.consensi || []).find((r) => r.id === id && r.stato === "firmato");
-const datiMancanti = (meta) => ANAG_DOC.filter(([k]) => !(meta.anagrafica || {})[k]).map(([, l]) => l);
+const OBBLIGATORI_CONS = ["nascita", "luogoNascita"]; // nome e cognome ci sono sempre (cartella del paziente); gli altri dati si scrivono solo se presenti
+const datiMancanti = (meta) => ANAG_DOC.filter(([k]) => OBBLIGATORI_CONS.includes(k) && !(meta.anagrafica || {})[k]).map(([, l]) => l);
 // Box "Consensi" sotto i Documenti: sempre i 4, con lo stato (firmato o no) e l'avviso se mancano dati del paziente.
 function cardConsensi(p) {
   const box = h("div", { class: "card" }, h("h4", {}, "Consensi"), h("div", { class: "spinner" }));
@@ -1382,6 +1384,8 @@ function cardConsensi(p) {
       h("p", { class: "muted small" }, "Il PDF si crea solo quando lo scarichi o lo fai firmare, con i dati del paziente di quel momento. Per il link usa “📨 Richiedi dati”."));
   };
   loadMeta(p).then(show);
+  const ascolta = (e) => { if (!box.isConnected && box.dataset.v) return document.removeEventListener("metasalvata", ascolta); if (e.detail === p.path) loadMeta(p).then(show); };
+  box.dataset.v = "1"; document.addEventListener("metasalvata", ascolta);
   return box;
 }
 // Schermata di firma: dati del paziente, testo con caselle e campi, poi la firma con il dito.
@@ -1393,7 +1397,7 @@ function viewConsenso(pk, id) {
     const a = meta.anagrafica || {}, ctx = contesto(a, S.st.profile), scelte = {};
     const rec = (meta.consensi || []).find((r) => r.id === id);
     const gruppo = (k) => (def.gruppi || []).find((g) => g.includes(k));
-    const manca = ANAG_DOC.filter(([k]) => !a[k] && k !== "luogoNascita").map(([, l]) => l);
+    const manca = datiMancanti(meta);
     const righe = def.righe.map((riga) => h("p", { class: "consriga" }, partiRiga(riga, ctx, scelte).map((x) => {
       if (x.txt !== undefined) return grassetto(x.txt).map((s) => (s.bold ? h("b", {}, s.text) : s.text));
       if (x.c) { const inp = h("input", { type: "checkbox", onchange: (e) => { scelte[x.c] = e.target.checked; if (e.target.checked) for (const o of gruppo(x.c) || []) if (o !== x.c) { scelte[o] = false; const el = sec.querySelector(`input[data-c="${o}"]`); if (el) el.checked = false; } } });
@@ -1401,17 +1405,15 @@ function viewConsenso(pk, id) {
       return h("input", { class: "consfield" + (x.manca && !x.val ? " manca" : ""), value: x.val, placeholder: x.manca ? "⚠ manca: " + x.label : x.label, "aria-label": x.label, oninput: (e) => { scelte[x.t] = e.target.value; } });
     })));
     sec.replaceChildren(
-      h("h2", {}, def.titolo), h("p", { class: "muted" }, "Paziente: " + patientFullName(p, meta)),
+      h("h2", {}, def.titolo),
       manca.length ? h("a", { class: "banner", href: "#/p/" + encodeURIComponent(p.path) }, "⚠︎ Mancano: " + manca.join(", ") + ". Completa prima i dati del paziente › ") : "",
       rec && rec.stato === "firmato" ? h("p", { class: "banner" }, "Già firmato il " + itDate((rec.firmatoIl || "").slice(0, 10)) + ". Se firmi di nuovo, il file firmato viene sostituito (OneDrive conserva la versione precedente).") : "",
-      h("div", { class: "consdati" }, h("b", {}, "Dati del paziente nel PDF"),
-        ANAG_DOC.map(([k, l]) => h("div", { class: "kv" }, h("span", { class: "k" }, k === "nascita" ? etichettaNascita(a.sesso) : k === "luogoNascita" ? etichettaLuogoNato(a.sesso) : l), a[k] ? h("span", {}, k === "nascita" ? itDate(a[k]) : a[k]) : h("span", { class: "consmanca" }, "(!) DA COMPILARE")))),
       h("div", { class: "conswrap" }, righe),
       h("div", { class: "btnrow" },
         h("a", { class: "btn", href: "#/p/" + encodeURIComponent(p.path) }, "Annulla"),
         h("button", { class: "btn primary", onclick: async () => {
           const m = mancano(def, scelte); if (m) return toast(m, true);
-          const r = await apriFirma({ titolo: "Firma del paziente", conferma: "Conferma firma" }); if (!r) return;
+          const r = await apriFirma({ titolo: "Firma per consenso", conferma: "Conferma firma" }); if (!r) return;
           const dt = new Date(), z = (n) => String(n).padStart(2, "0");
           const quando = `${dt.getFullYear()}-${z(dt.getMonth() + 1)}-${z(dt.getDate())}T${z(dt.getHours())}:${z(dt.getMinutes())}`;
           const done = busy("Salvo il consenso firmato…");

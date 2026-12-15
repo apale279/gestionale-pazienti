@@ -32,7 +32,7 @@ function campo(c) {
   if (c.tipo === "textarea") el = h("textarea", a);
   else if (c.tipo === "sesso") el = h("select", a, h("option", { value: "" }, ""), h("option", { value: "F" }, "Femmina"), h("option", { value: "M" }, "Maschio"));
   else el = h("input", { ...a, type: c.tipo === "date" ? "date" : c.tipo === "tel" ? "tel" : c.tipo === "email" ? "email" : "text", inputmode: c.tipo === "tel" ? "tel" : null });
-  return h("label", { for: a.id }, c.label, el);
+  return h("label", { for: a.id }, c.label + (c.obbl ? " *" : ""), el);
 }
 
 function modulo(req, dopo, n = 0, tot = 0) {
@@ -43,6 +43,8 @@ function modulo(req, dopo, n = 0, tot = 0) {
   btn.addEventListener("click", async () => {
     const dati = {};
     for (const c of campi) { const v = (document.getElementById("c_" + c.k).value || "").trim(); if (v) dati[c.k] = v; }
+    const manca = campi.filter((c) => c.obbl && !dati[c.k]);
+    if (manca.length) { msg.textContent = "Compila: " + manca.map((c) => c.label).join(", ") + "."; document.getElementById("c_" + manca[0].k).focus(); return; }
     if (!Object.keys(dati).length) { msg.textContent = "Scrivi almeno una voce."; return; }
     btn.disabled = true; msg.textContent = "Invio in corso…";
     try {
@@ -53,13 +55,13 @@ function modulo(req, dopo, n = 0, tot = 0) {
     }
     catch (e) { msg.textContent = e.message; btn.disabled = false; }
   });
-  mostra(h("h1", {}, req.titolo || "Completa i tuoi dati"), h("p", {}, "Scrivi solo le voci qui sotto. Quello che invii arriva soltanto al tuo medico."), ...campi.map(campo), msg, btn);
+  mostra(h("h1", {}, req.titolo || "Completa i tuoi dati"), h("p", {}, "Scrivi le voci qui sotto" + (campi.some((c) => c.obbl) ? " (quelle con * sono obbligatorie)" : "") + ". Quello che invii arriva soltanto al tuo medico."), ...campi.map(campo), msg, btn);
 }
 
 const grassetto = (t) => t.split(/(\*[^*]+\*)/).filter(Boolean).map((x) => (/^\*[^*]+\*$/.test(x) ? h("b", {}, x.slice(1, -1)) : x));
 const oraLocale = () => { const d = new Date(), z = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}`; };
 
-// Consenso dello Studio: intestazione con i dati del paziente (arrivano cifrati col codice del link), testo con caselle e campi, poi la firma.
+// Consenso dello Studio: solo testo, caselle e campi, poi la firma. I dati anagrafici non si mostrano: finiscono nel PDF dal lato del medico.
 function consenso(req, info, dopo, n = 1, tot = 1) {
   passo.textContent = tot > 1 ? `Passo ${n} di ${tot}` : "";
   const def = consensoDef(info.id);
@@ -67,7 +69,7 @@ function consenso(req, info, dopo, n = 1, tot = 1) {
   const scelte = info.scelte || {};
   const gruppo = (k) => (def.gruppi || []).find((g) => g.includes(k));
   const msg = h("div", { class: "msg", role: "alert" });
-  const righe = def.righe.map((riga) => h("p", { class: "consriga" }, partiRiga(riga, info.ctx || {}, scelte).map((x) => {
+  const righe = def.righe.map((riga) => h("p", { class: "consriga" }, partiRiga(riga, info.ctx || {}, scelte).flatMap((x) => {
     if (x.txt !== undefined) return grassetto(x.txt);
     if (x.c) {
       const inp = h("input", { type: "checkbox", "data-c": x.c, checked: !!x.on });
@@ -79,29 +81,38 @@ function consenso(req, info, dopo, n = 1, tot = 1) {
     f.addEventListener("input", () => { scelte[x.t] = f.value; });
     return f;
   })));
-  const intest = h("div", { class: "intest" }, (info.intest || []).filter(([, v]) => v && !/DA COMPILARE/.test(v) && !/^\.+$/.test(String(v).trim())).map(([l, v]) => h("div", {}, h("b", {}, l + ": "), v)));
-  const avanti = h("button", { class: "primary", type: "button" }, "Continua alla firma");
+  const avanti = h("button", { class: "primary", type: "button" }, "Continua: firma per consenso");
   avanti.addEventListener("click", () => { const e = mancano(def, scelte); if (e) { msg.textContent = e; return; } firma(req, info, def, scelte, dopo, n, tot); });
-  mostra(h("h1", {}, def.titolo), intest, h("div", { class: "testo2" }, righe), msg, avanti);
+  mostra(h("h1", {}, def.titolo), h("div", { class: "testo2" }, righe), msg, avanti);
 }
 
 function firma(req, info, def, scelte, dopo, n, tot) {
-  passo.textContent = (tot > 1 ? `Passo ${n} di ${tot} · ` : "") + "firma"; scrollTo(0, 0);
-  const canvas = h("canvas", { "aria-label": "Riquadro per la firma" });
+  passo.textContent = (tot > 1 ? `Passo ${n} di ${tot} · ` : "") + "firma per consenso"; scrollTo(0, 0);
+  const canvas = h("canvas", { "aria-label": "Riquadro per la firma per consenso" });
   const vuoto = h("div", { class: "vuoto" }, "Firma qui con il dito");
   const pad = h("div", { class: "pad" }, canvas, h("div", { class: "riga" }), vuoto);
-  const nome = h("input", { id: "nome", type: "text", autocomplete: "off", autocapitalize: "words", value: info.paziente || "" });
   const msg = h("div", { class: "msg", role: "alert" });
   const bCanc = h("button", { type: "button" }, "Cancella e rifai");
   const bInvia = h("button", { class: "primary", type: "button" }, "Firma e invia");
   const bTorna = h("button", { type: "button" }, "Indietro");
-  mostra(h("h1", {}, "Firma qui sotto"), h("p", {}, "Scrivi nome e cognome, poi disegna la tua firma con il dito dentro il riquadro."),
-    h("label", { for: "nome" }, "Nome e cognome", nome), pad, bCanc,
-    h("p", { class: "nota" }, "Premendo il tasto qui sotto, il consenso firmato viene inviato al tuo medico."), msg, h("div", { class: "riga2" }, bTorna, bInvia));
+  // In verticale: pagina normale. In orizzontale (telefono girato): il riquadro firma si apre a tutto schermo, con pochi tasti compatti.
+  const sede = h("div", {}, pad, bCanc), riga2 = h("div", { class: "riga2" }, bTorna, bInvia), sedeMsg = h("div", {}, msg, riga2);
+  const full = h("div", { class: "pfull" }), barra = h("div", { class: "pbarra" });
+  mostra(h("h1", {}, "Firma per consenso"), h("p", {}, "Disegna la tua firma con il dito dentro il riquadro."), sede,
+    h("p", { class: "nota" }, "Premendo il tasto qui sotto, la tua firma per consenso viene inviata al tuo medico."), sedeMsg);
+  const orizzontale = matchMedia("(orientation: landscape) and (max-height: 520px)");
+  const sistema = () => { // i tratti sono salvati in coordinate relative al riquadro: cambiando dimensione si mantengono
+    if (orizzontale.matches) {
+      barra.replaceChildren(bTorna, bCanc, msg, bInvia); full.replaceChildren(pad, barra); if (!full.isConnected) document.body.append(full);
+    } else {
+      full.remove(); sede.replaceChildren(pad, bCanc); riga2.replaceChildren(bTorna, bInvia); sedeMsg.replaceChildren(msg, riga2);
+    }
+  };
+  const esci = () => { removeEventListener("resize", riadatta); full.remove(); };
 
   let strokes = [], cur = null;
   const g = canvas.getContext("2d");
-  const fit = () => { const r = pad.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1); canvas.width = Math.round(r.width * d); canvas.height = Math.round(r.height * d); g.setTransform(d, 0, 0, d, 0, 0); disegna(); };
+  function fit() { const r = pad.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1); canvas.width = Math.round(r.width * d); canvas.height = Math.round(r.height * d); g.setTransform(d, 0, 0, d, 0, 0); disegna(); }
   const disegna = () => {
     g.clearRect(0, 0, canvas.width, canvas.height); g.lineCap = g.lineJoin = "round"; g.strokeStyle = g.fillStyle = "#111"; g.lineWidth = 2.8;
     const W = pad.clientWidth, H = pad.clientHeight;
@@ -119,19 +130,18 @@ function firma(req, info, def, scelte, dopo, n, tot) {
   canvas.addEventListener("pointermove", (e) => { if (!cur) return; e.preventDefault(); cur.push(pt(e)); disegna(); });
   const su = () => { cur = null; };
   canvas.addEventListener("pointerup", su); canvas.addEventListener("pointercancel", su);
-  addEventListener("resize", fit); requestAnimationFrame(fit);
+  const riadatta = () => { sistema(); fit(); };
+  addEventListener("resize", riadatta); sistema(); requestAnimationFrame(fit);
   const lunghezza = () => { const W = pad.clientWidth, H = pad.clientHeight; return strokes.reduce((a, s) => a + s.reduce((b, p, i) => (i ? b + Math.hypot((p.x - s[i - 1].x) * W, (p.y - s[i - 1].y) * H) : b), 0), 0); };
 
   bCanc.addEventListener("click", () => { strokes = []; disegna(); msg.textContent = ""; });
-  bTorna.addEventListener("click", () => { removeEventListener("resize", fit); consenso(req, { ...info, scelte }, dopo, n, tot); });
+  bTorna.addEventListener("click", () => { esci(); consenso(req, { ...info, scelte }, dopo, n, tot); });
   bInvia.addEventListener("click", async () => {
-    const n = nome.value.trim().replace(/\s+/g, " ");
-    if (n.length < 3 || !n.includes(" ")) { msg.textContent = "Scrivi nome e cognome."; nome.focus(); return; }
     if (lunghezza() < 40) { msg.textContent = "Disegna la tua firma nel riquadro."; return; }
     bInvia.disabled = bCanc.disabled = bTorna.disabled = true; msg.textContent = "Invio in corso…";
     try {
-      await invia(req, { id: info.id, scelte, nome: n, firma: canvas.toDataURL("image/png"), quando: oraLocale() }, info.id);
-      removeEventListener("resize", fit);
+      await invia(req, { firma: canvas.toDataURL("image/png"), quando: oraLocale() }, info.id); // dal paziente arrivano solo la firma e l'ora
+      esci();
       dopo();
     } catch (e) { msg.textContent = e.message; bInvia.disabled = bCanc.disabled = bTorna.disabled = false; }
   });

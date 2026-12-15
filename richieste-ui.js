@@ -57,6 +57,15 @@ export function creaRichieste(c) {
          const campi = CAMPI_RICHIESTA.filter((x) => scelte.get(x.gruppo + ":" + x.k).checked).map((x) => ({ k: x.k, label: x.label, tipo: x.tipo || "text", g: x.gruppo }));
          const cons = CONSENSI.filter((x) => sceltiConsensi.get(x.id) && sceltiConsensi.get(x.id).checked);
          if (!campi.length && !cons.length) return toast("Spunta almeno una voce o un consenso.", true);
+         if (cons.length) { // con i consensi: obbligatori nome, cognome, data e luogo di nascita. Se mancano, si chiedono (insieme agli altri anagrafici mancanti, facoltativi); se ci sono già, il passo dati si salta
+           const OBBL = ["cognome", "nome", "nascita", "luogoNascita"], vuote = CAMPI_RICHIESTA.filter((c) => c.gruppo === "anagrafica" && !valoreAttuale(meta, "anagrafica", c.k));
+           if (vuote.some((c) => OBBL.includes(c.k))) {
+             for (const x of vuote) {
+               const g = campi.find((c) => c.k === x.k), ob = OBBL.includes(x.k);
+               if (g) { if (ob) g.obbl = true; } else campi.push({ k: x.k, label: x.label, tipo: x.tipo || "text", g: x.gruppo, obbl: ob });
+             }
+           }
+         }
          close(); await crea(p, meta, campi, cons);
        } }, "Crea il link")]);
   }
@@ -69,12 +78,11 @@ export function creaRichieste(c) {
     try {
       const studio = (S.st.profile.nome ? "Studio " + S.st.profile.nome : "Studio medico");
       const id = idCasuale(), { pub, priv } = await generaChiavi();
-      const req = { v: 1, kind: "richiesta", studio, campi: campi.map(({ k, label, tipo }) => ({ k, label, tipo })), consensi: cons.map((x) => x.id), pub };
+      const req = { v: 1, kind: "richiesta", studio, campi: campi.map(({ k, label, tipo, obbl }) => ({ k, label, tipo, obbl: !!obbl })), consensi: cons.map((x) => x.id), pub };
       let chiave = "";
       if (cons.length) { // i dati del paziente per l'intestazione dei consensi viaggiano cifrati con un codice che sta solo nel link: la cassetta non li legge
         chiave = nuovaChiaveLink();
-        const d = datiConsenso(p, meta, cons[0], {}, null);
-        req.enc = await cifraConChiave(chiave, JSON.stringify({ studio, paziente: d.paziente, intest: [["Paziente", d.paziente], ...d.extraLines], ctx: contesto(meta.anagrafica || {}, S.st.profile) }));
+        req.enc = await cifraConChiave(chiave, JSON.stringify({ studio, ctx: (({ titolare, titolareMail }) => ({ titolare, titolareMail }))(contesto({}, S.st.profile)) }));
       }
       const r = await cassetta("PUT", "/q/" + id, JSON.stringify(req));
       if (r.status !== 201) throw new Error("cassetta " + r.status);
@@ -132,9 +140,8 @@ export function creaRichieste(c) {
     async function ricontrolla() {
       if (!metaCorrente || controllando) return;
       controllando = true; disegna(metaCorrente);
-      let n = 0;
-      try { n = await elabora(p, metaCorrente); } finally { controllando = false; }
-      if (!n) disegna(metaCorrente); // se ha salvato qualcosa la scheda si ridisegna da sola
+      try { await elabora(p, metaCorrente); } finally { controllando = false; }
+      disegna(metaCorrente);
     }
     loadMeta(p).then((meta) => { metaCorrente = meta; disegna(meta); if ((meta.richieste || []).length) ricontrolla(); });
     return box;
@@ -166,18 +173,18 @@ export function creaRichieste(c) {
       let n = 0;
       for (const v of [...(meta.richieste || [])]) {
         if (v.kind !== "richiesta") continue;
-        let slots;
+        // Si legge direttamente ogni passo noto (l'elenco della cassetta può arrivare in ritardo di un minuto).
+        const letti = new Map(); // passo -> contenuto decifrato (null = non ancora arrivato)
         try {
-          const r = await cassetta("GET", "/s/" + v.id);
-          if (r.status !== 200) throw new Error("cassetta " + r.status);
-          slots = (await r.json()).slots || [];
+          const attesi = [...(v.campi.length && !v.fatto.includes("dati") ? ["dati"] : []), ...v.consensi.map((c) => c.id).filter((k) => !v.fatto.includes(k))];
+          for (const k of attesi) letti.set(k, await leggiPasso(v, k));
           errori.delete(v.id);
         } catch { errori.add(v.id); continue; }
-        const nuovi = slots.filter((k) => !v.fatto.includes(k));
+        const nuovi = [...letti].filter(([, pay]) => pay).map(([k]) => k);
         // dati: prima di tutto, così i consensi trovano l'anagrafica già aggiornata
         if (nuovi.includes("dati")) {
           try {
-            const pay = await leggiPasso(v, "dati");
+            const pay = letti.get("dati");
             if (pay) {
               const ammessi = new Map(v.campi.map((c) => [c.k, c.g]));
               const san = {}; let nAnag = 0;
@@ -193,28 +200,26 @@ export function creaRichieste(c) {
               await cassetta("DELETE", "/r/" + v.id + "/dati");
               n++;
               if (nAnag) toast("Dati anagrafici aggiornati dal paziente");
-            } else { v.fatto.push("dati"); await saveMeta(p, meta); }
+            }
           } catch (e) { errori.add(v.id); toast("Errore nei dati ricevuti: " + e.message, true); continue; }
         }
         // consensi firmati: solo PDF, con i dati anagrafici attuali
         for (const c of v.consensi.filter((x) => nuovi.includes(x.id))) {
           const d = busy("Creo il PDF firmato…");
           try {
-            const pay = await leggiPasso(v, c.id);
+            const pay = letti.get(c.id);
             const def = consensoDef(c.id);
             if (!def) throw new Error("consenso sconosciuto: aggiorna l'app");
             if (pay) {
               const quando = (pay.quando || "").length >= 16 ? pay.quando.slice(0, 16) : new Date().toISOString().slice(0, 16);
-              const items = await scriviConsenso(p, meta, def, pay.scelte || {}, { dataUrl: pay.firma, quando }); // scrive solo il PDF firmato e il record "firmato" in meta.consensi
-              const rec = (meta.consensi || []).find((r) => r.id === def.id);
-              if (rec && pay.nome) rec.firmatoDa = pay.nome; // il nome scritto dal paziente resta registrato nella scheda
+              const items = await scriviConsenso(p, meta, def, {}, { dataUrl: pay.firma, quando }); // scrive solo il PDF firmato e il record "firmato" in meta.consensi
               v.fatto.push(c.id);
               await saveMeta(p, meta);
               await cassetta("DELETE", "/r/" + v.id + "/" + c.id);
               n++;
-              toast(`Consenso ${def.nomeBreve} firmato da ${pay.nome || "?"}: PDF salvato`);
+              toast(`Consenso ${def.nomeBreve} firmato: PDF salvato`);
               dopoSalvataggio(p, items);
-            } else { v.fatto.push(c.id); await saveMeta(p, meta); }
+            }
           } catch (e) { errori.add(v.id); toast("Errore nel consenso: " + e.message, true); }
           d();
         }

@@ -68,7 +68,7 @@ export function corpoDoc(d) {
   return ["*Si prescrive:*", ...righe].join("\n") + ((d.testo || "").trim() ? "\n\n" + d.testo : "");
 }
 // Firma del paziente sui consensi: ancora da firmare = righe da compilare a penna; firmato = immagine della firma con data e ora.
-export const firmaPazRiga = (d) => d.firmaPaz ? `Firma del paziente, apposta il ${itDate((d.firmatoIl || "").slice(0, 10))}${d.firmatoIl && d.firmatoIl.length > 10 ? " alle " + d.firmatoIl.slice(11, 16) : ""}:` : "Luogo e data ....................................   Firma del paziente ........................................................";
+export const firmaPazRiga = (d) => d.firmaPaz ? `Firma per consenso, apposta il ${itDate((d.firmatoIl || "").slice(0, 10))}${d.firmatoIl && d.firmatoIl.length > 10 ? " alle " + d.firmatoIl.slice(11, 16) : ""}:` : "Luogo e data ....................................   Firma per consenso ........................................................";
 export const itDate =(iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ""); return m ? `${m[3]}/${m[2]}/${m[1]}` : iso || ""; };
 export const todayISO = () => { const d = new Date(), p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 
