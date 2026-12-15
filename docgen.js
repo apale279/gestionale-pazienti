@@ -119,7 +119,8 @@ export async function buildDocx(profile, d, layout) {
   for (const [l, v] of d.extraLines || []) body.push(new D.Paragraph({ spacing: { after: 60 }, children: [new D.TextRun({ text: l + ": ", bold: true }), new D.TextRun(String(v))] }));
   body.push(new D.Paragraph({ spacing: { after: 240 }, children: [new D.TextRun({ text: "Data: ", bold: true }), new D.TextRun(itDate(d.data))] }));
   for (const t of (d.testo || "").split("\n")) {
-    body.push(new D.Paragraph({ spacing: { after: 100 }, alignment: L.justify ? D.AlignmentType.JUSTIFIED : D.AlignmentType.LEFT, children: [new D.TextRun({ text: t })] }));
+    // stessa interlinea delle righe in alto (Paziente, Anamnesi…): Invio = riga dopo; doppio Invio = riga vuota
+    body.push(new D.Paragraph({ spacing: { after: 60 }, alignment: L.justify ? D.AlignmentType.JUSTIFIED : D.AlignmentType.LEFT, children: [new D.TextRun({ text: t })] }));
   }
 
   // --- luogo, data, timbro e firma ---
@@ -164,7 +165,7 @@ export function previewHtml(profile, d, esc, layout) {
   if (logo && L.logoPos === "sopra") head = `<div style="text-align:${L.hAlign}">${logo}${lines}</div>`;
   else if (logo) head = `<div style="display:flex;align-items:center;gap:12px;flex-direction:${L.logoPos === "destra" ? "row-reverse" : "row"}"><div>${logo}</div><div style="flex:1;text-align:${L.hAlign}">${lines}</div></div>`;
   else head = `<div style="text-align:${L.hAlign}">${lines}</div>`;
-  const body = (d.testo || "").split("\n").map((t) => `<p style="margin:0 0 6px">${esc(t) || "&nbsp;"}</p>`).join("");
+  const body = (d.testo || "").split("\n").map((t) => `<p style="margin:0 0 3px">${esc(t) || "&nbsp;"}</p>`).join("");
   const pad = { narrow: "14px 16px", normal: "28px 32px", wide: "40px 48px" }[L.margin];
   const sigRow = p.firmaData && p.timbroData
     ? `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;flex-direction:${L.stampSide === "right" ? "row-reverse" : "row"}"><img src="${p.timbroData}" style="max-width:${L.stampW}px;max-height:90px"><img src="${p.firmaData}" style="max-width:${L.sigW}px;max-height:80px"></div>`

@@ -76,7 +76,7 @@ export async function buildPdf(profile, d, layout) {
   body.push({ text: [{ text: "Paziente: ", bold: true }, d.paziente || ""], margin: [0, 0, 0, 3] });
   for (const [l, v] of d.extraLines || []) body.push({ text: [{ text: l + ": ", bold: true }, String(v)], margin: [0, 0, 0, 3] });
   body.push({ text: [{ text: "Data: ", bold: true }, itDate(d.data)], margin: [0, 0, 0, 12] });
-  for (const t of (d.testo || "").split("\n")) body.push({ text: t || " ", alignment: L.justify ? "justify" : "left", margin: [0, 0, 0, 5] });
+  for (const t of (d.testo || "").split("\n")) body.push({ text: t || " ", alignment: L.justify ? "justify" : "left", margin: [0, 0, 0, 3] }); // stessa interlinea delle righe in alto: Invio = riga dopo, doppio Invio = riga vuota
 
   const sig = [];
   sig.push({ text: [p.luogo, itDate(d.data)].filter(Boolean).join(", "), alignment: L.sigAlign, margin: [0, 22, 0, 4] });
