@@ -6,6 +6,7 @@ import { initAuth, login, logout, getClientId, saveClientId } from "./auth.js";
 import { GraphDrive, DemoDrive } from "./drive.js";
 import { scan, buildPlan, applyPlan, sanitizeName, extOf, stripExt, fileDate } from "./indexer.js";
 import { buildPdf, buildBmcPdf, buildPhotosPdf } from "./pdfgen.js";
+import { creaRichieste } from "./richieste-ui.js";
 import { CONSENSI, consensoDef, contesto, partiRiga, testoConsenso, mancano } from "./consensi.js";
 import { apriFirma, normalizzaFirma, nuovaChiave, nuovoToken, decifraFirma } from "./firma.js";
 import { DEFAULT_BMC, EMPTY_BMC_DOC, buildBmcDocx, bmcFileName, bmcHtml, printHtml, firmaPaziente } from "./bmcdoc.js";
@@ -527,11 +528,12 @@ function viewPatient(key) {
       h("div", { class: "btnrow wrap" },
         p.group === "BMC" ? h("a", { class: "btn primary", href: "#/bmc/" + pk }, "📋 Nuovo referto BMC") : null,
         h("a", { class: p.group === "BMC" ? "btn" : "btn primary", href: "#/nuovo/" + pk }, "📝 Nuovo documento"),
+        p.group === "BMC" ? null : richiesteUI().btnRichiedi(p),
         h("button", { class: "btn", onclick: () => pick(false) }, "📎 Allega file"),
         h("button", { class: "btn", onclick: () => scanFlow(p) }, "📷 Scatta foto"),
         matchMedia("(pointer: coarse)").matches ? null : h("button", { class: "btn", onclick: () => qrFlow(p) }, "📲 Foto dal telefono"),
       )),
-    cardAnagrafica(p), p.group === "BMC" ? null : cardSanitari(p), p.group === "BMC" ? null : cardFarmaci(p), p.group === "BMC" ? null : cardConsensi(p), p.group === "BMC" ? null : cardEventi(p), cardNote(p), // i pazienti BMC non si toccano: niente dati sanitari
+    cardAnagrafica(p), p.group === "BMC" ? null : cardSanitari(p), p.group === "BMC" ? null : cardFarmaci(p), p.group === "BMC" ? null : cardConsensi(p), p.group === "BMC" ? null : richiesteUI().cardRichieste(p), p.group === "BMC" ? null : cardEventi(p), cardNote(p), // i pazienti BMC non si toccano: niente dati sanitari
     S.sc.namesOnly ? h("div", { class: "card" }, h("h4", {}, "Documenti"), h("div", { class: "spinner" })) :
     p.loadError ? h("div", { class: "card" }, h("p", {}, "⚠︎ Non sono riuscito a leggere i documenti di questo paziente. Premi ⟳ in alto per riprovare.")) :
     p.files.length ? keys.map((k) => h("div", { class: "card" },
@@ -1213,10 +1215,10 @@ const bmcPath = () => join(CONFIG.rootPath, CONFIG.appFolder, "bmc.json");
 function loadMeta(p) {
   if (!S.meta[p.path]) {
     S.meta[p.path] = (async () => {
-      const meta = { id: "", anagrafica: {}, sanitari: {}, eventi: [], prescrizioni: [], consensi: [], readError: "" };
+      const meta = { id: "", anagrafica: {}, sanitari: {}, eventi: [], prescrizioni: [], consensi: [], richieste: [], readError: "" };
       try {
         const m = await S.drive.readJson(metaPath(p));
-        if (m) { meta.id = m.id || ""; meta.anagrafica = { ...(m.anagrafica || {}) }; meta.sanitari = { ...(m.sanitari || {}) }; meta.eventi = (m.eventi || []).map((e) => ({ ...e, files: [...(e.files || [])] })); meta.prescrizioni = (m.prescrizioni || []).map((x) => ({ ...x })); meta.consensi = (m.consensi || []).map((x) => ({ ...x })); }
+        if (m) { meta.id = m.id || ""; meta.richieste = (m.richieste || []).map((x) => ({ ...x })); meta.anagrafica = { ...(m.anagrafica || {}) }; meta.sanitari = { ...(m.sanitari || {}) }; meta.eventi = (m.eventi || []).map((e) => ({ ...e, files: [...(e.files || [])] })); meta.prescrizioni = (m.prescrizioni || []).map((x) => ({ ...x })); meta.consensi = (m.consensi || []).map((x) => ({ ...x })); }
       } catch (e) { console.warn("anagrafica", e); meta.readError = e.message; delete S.meta[p.path]; }
       return meta;
     })();
@@ -1232,6 +1234,7 @@ async function saveMeta(p, meta) {
   if (meta.eventi && meta.eventi.length) out.eventi = meta.eventi; // idem per gli eventi
   if (meta.prescrizioni && meta.prescrizioni.length) out.prescrizioni = meta.prescrizioni; // e per i farmaci prescritti
   if (meta.consensi && meta.consensi.length) out.consensi = meta.consensi; // e per i consensi
+  if (meta.richieste && meta.richieste.length) out.richieste = meta.richieste; // richieste al paziente in corso (link e chiavi)
   await S.drive.writeJson(metaPath(p), out);
 }
 
@@ -1319,6 +1322,11 @@ async function registraPrescrizioni(p, fileName, d) {
     meta.prescrizioni = dopo; await saveMeta(p, meta);
   } catch (e) { toast("Salvato, ma l'elenco dei farmaci prescritti non è stato aggiornato: " + e.message, true); }
 }
+let _rich = null;
+const richiesteUI = () => (_rich ||= creaRichieste({ h, modal, toast, busy, S, join, CONFIG, loadMeta, saveMeta, itDate, todayISO, buildPdf, sanitizeName, sanitariValore,
+  dopoSalvataggio: (p, ups) => { addLocalFiles(p, ups); saveCache(); if (route().name === "p") render(); refresh(true, true); },
+  ricarica: () => { if (route().name === "p") render(); } }));
+
 function cardFarmaci(p) {
   const box = h("div", { class: "card", style: "display:none" }, h("h4", {}, "Farmaci prescritti"));
   const disegna = (meta) => {
