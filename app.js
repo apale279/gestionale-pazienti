@@ -384,7 +384,7 @@ function viewPatient(key) {
         h("button", { class: "btn", onclick: () => scanFlow(p) }, "📷 Scatta foto"),
         matchMedia("(pointer: coarse)").matches ? null : h("button", { class: "btn", onclick: () => qrFlow(p) }, "📲 Foto dal telefono"),
       )),
-    cardAnagrafica(p), cardSanitari(p), cardNote(p),
+    cardAnagrafica(p), p.group === "BMC" ? null : cardSanitari(p), cardNote(p), // i pazienti BMC non si toccano: niente dati sanitari
     S.sc.namesOnly ? h("div", { class: "card" }, h("h4", {}, "Documenti"), h("div", { class: "spinner" })) :
     p.loadError ? h("div", { class: "card" }, h("p", {}, "⚠︎ Non sono riuscito a leggere i documenti di questo paziente. Premi ⟳ in alto per riprovare.")) :
     p.files.length ? keys.map((k) => h("div", { class: "card" },
@@ -988,7 +988,9 @@ async function saveMeta(p, meta) {
   // Se la lettura dei dati esistenti è fallita, NON si salva: si rischierebbe di sovrascriverli con un file vuoto.
   if (meta.readError) throw new Error("Non riesco a leggere i dati esistenti (" + meta.readError + "). Aggiorna la pagina e riprova.");
   if (!meta.id) meta.id = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
-  await S.drive.writeJson(metaPath(p), { id: meta.id, anagrafica: meta.anagrafica, sanitari: meta.sanitari || {} });
+  const out = { id: meta.id, anagrafica: meta.anagrafica };
+  if (meta.sanitari && Object.keys(meta.sanitari).length) out.sanitari = meta.sanitari; // senza dati sanitari il file resta identico a prima (pazienti BMC compresi)
+  await S.drive.writeJson(metaPath(p), out);
 }
 // Dati sanitari: stessa scheda nascosta ".paziente.json" dell'anagrafica.
 const SANITARI_FIELDS = [["fisiologica", "Anamnesi fisiologica"], ["allergie", "Allergie"], ["apr", "APR (anamnesi patologica remota)"], ["terapia", "Terapia"]];
