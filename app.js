@@ -1090,10 +1090,12 @@ function cardSanitari(p) {
   const box = h("div", { class: "card" }, h("h4", {}, "Dati sanitari"), h("div", { class: "spinner" }));
   const show = (meta) => {
     const s = meta.sanitari || {};
-    const rows = SANITARI_FIELDS.filter(([k]) => (s[k] || "").trim()).map(([k, l]) => h("div", { class: "kv" }, h("span", { class: "k" }, l), h("span", { style: "white-space:pre-wrap" }, s[k])));
+    const any = SANITARI_FIELDS.some(([k]) => (s[k] || "").trim());
+    // i quattro campi si vedono sempre, anche vuoti (nei file dei pazienti non si scrive nulla finché non inserisci qualcosa)
+    const rows = SANITARI_FIELDS.map(([k, l]) => { const v = (s[k] || "").trim(); return h("div", { class: "kv" }, h("span", { class: "k" }, l), v ? h("span", { style: "white-space:pre-wrap" }, v) : h("span", { class: "muted" }, "—")); });
     box.replaceChildren(h("h4", {}, "Dati sanitari"),
-      rows.length ? h("div", { class: "kvs" }, rows) : h("p", { class: "muted small" }, "Nessun dato inserito."),
-      h("button", { class: "btn small", onclick: () => edit(meta) }, rows.length ? "Modifica" : "Inserisci dati"));
+      h("div", { class: "kvs" }, rows),
+      h("button", { class: "btn small", onclick: () => edit(meta) }, any ? "Modifica" : "Inserisci dati"));
   };
   const edit = (meta) => {
     const s = { ...(meta.sanitari || {}) };
