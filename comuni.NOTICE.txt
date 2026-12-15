@@ -1,0 +1,5 @@
+comuni.json: elenco di comuni italiani (anche soppressi) e stati esteri con il codice catastale, usato per calcolare il codice fiscale.
+
+Fonte: libreria codice-fiscale-js 2.3.22 (https://github.com/lucavandro/CodiceFiscaleJS), file src/lista-comuni.js.
+Licenza dei dati: Creative Commons Attribution-ShareAlike 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).
+Modifiche: solo cambio di formato (da array JavaScript a JSON compatto).
