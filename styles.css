@@ -334,3 +334,29 @@ body[data-view="home"][data-tab="studio"] .pgo { display: block; color: var(--mu
 body[data-view="home"][data-tab="studio"] #items > p, body[data-view="home"][data-tab="studio"] #items > .otherhit { grid-column: 1 / -1; }
 @media (max-width: 899px) { body[data-view="home"][data-tab="studio"] .lband { padding: 10px 12px; } body[data-view="home"][data-tab="studio"] .ltitle h1 { font-size: 22px; } body[data-view="home"][data-tab="studio"] .tabs { margin-left: 0; } body[data-view="home"][data-tab="studio"] #items, body[data-view="home"][data-tab="studio"] .sync, body[data-view="home"][data-tab="studio"] #banner { padding-left: 12px; padding-right: 12px; margin-left: 0; margin-right: 0; } }
 @media (max-width: 899px) { body[data-view="home"][data-tab="studio"] .searchrow { flex-wrap: wrap; flex: 1 1 100%; max-width: none; } body[data-view="home"][data-tab="studio"] .searchrow input { flex: 1 1 100%; } body[data-view="home"][data-tab="studio"] .searchrow .btn { flex: 1 1 100%; } }
+
+/* Documenti, consensi, eventi: righe compatte, come una tabella */
+.pgrid .files li { border-top: 1px solid var(--line); }
+.pgrid .files .frow { gap: 6px; flex-wrap: nowrap; }
+.pgrid .files .file { min-height: 34px; padding: 3px 0; gap: 10px; }
+.pgrid .files .ficon { font-size: 18px; line-height: 1; width: 22px; text-align: center; }
+.pgrid .files .fbody { flex-direction: row; align-items: baseline; gap: 4px 18px; flex: 1; min-width: 0; flex-wrap: wrap; }
+.pgrid .files .fname { flex: 1 1 260px; min-width: 0; font-size: 15px; }
+.pgrid .files .fbody .fmeta { white-space: nowrap; font-size: 13px; }
+.pgrid .files .fbody .fmeta:first-of-type { min-width: 150px; }
+.pgrid .files .frow .acts { grid-template-columns: repeat(5, 30px); gap: 4px; }
+.pgrid .files .ibtn { width: 30px; height: 30px; border-radius: 8px; }
+.pgrid .files .ibtn svg { width: 17px; height: 17px; }
+.pgrid .files li.plain { padding: 0; }
+.pgrid .consrow { grid-template-columns: 1fr 210px auto; gap: 6px 12px; padding: 3px 0; border-bottom: 0; border-top: 1px solid var(--line); }
+.pgrid .consrow:first-child { border-top: 0; }
+.pgrid .consrow .btn.small { min-height: 28px; padding: 0 10px; font-size: 13px; }
+.pgrid .consrow .btnrow { margin: 0; gap: 6px; flex-wrap: nowrap; }
+.pgrid .consnome { font-size: 15px; }
+.pgrid .consstato { font-size: 14px; }
+.pgrid .card > h4:first-child { margin-bottom: 8px; }
+@media (max-width: 899px) { .pgrid .consrow { grid-template-columns: 1fr auto; } .pgrid .consrow .btnrow { grid-column: 1 / -1; } .pgrid .files .frow { flex-wrap: wrap; } .pgrid .files .frow .acts { width: 100%; justify-content: end; } }
+.pgrid .pc.main.stack { gap: 0; }
+.pgrid .pc.main.stack > .card:not(:last-child) { border-radius: 16px 16px 0 0; border-bottom: 0; padding-bottom: 6px; }
+.pgrid .pc.main.stack > .card ~ .card { border-radius: 0 0 16px 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+.pgrid .pc.main.stack > .card ~ .card:not(:last-child) { border-radius: 0; }
