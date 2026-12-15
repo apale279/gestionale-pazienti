@@ -79,7 +79,9 @@ export async function buildPdf(profile, d, layout) {
   for (const t of (d.testo || "").split("\n")) body.push({ text: t ? grassetto(t).map((s) => ({ text: s.text, bold: s.bold, italics: s.italics, ...(s.underline ? { decoration: "underline" } : {}) })) : " ", alignment: L.justify ? "justify" : "left", margin: [0, 0, 0, 3] }); // stessa interlinea delle righe in alto: Invio = riga dopo, doppio Invio = riga vuota
 
   const sig = [];
-  sig.push({ text: [p.luogo, itDate(d.data)].filter(Boolean).join(", "), alignment: L.sigAlign, margin: [0, 22, 0, 4] });
+  // ordine: nome del medico, luogo e data, poi firma e timbro
+  if (p.nome) sig.push({ text: p.nome, alignment: L.sigAlign, margin: [0, 22, 0, 3] });
+  sig.push({ text: [p.luogo, itDate(d.data)].filter(Boolean).join(", "), alignment: L.sigAlign, margin: [0, p.nome ? 0 : 22, 0, 6] });
   const hasF = !!p.firmaData, hasT = !!p.timbroData;
   if (hasF && hasT) {
     const stamp = { width: "*", stack: [{ image: p.timbroData, fit: [L.stampW * PT, 90 * PT], alignment: L.stampSide === "right" ? "right" : "left" }] };
@@ -88,7 +90,6 @@ export async function buildPdf(profile, d, layout) {
   } else if (hasF || hasT) {
     sig.push({ image: hasF ? p.firmaData : p.timbroData, fit: [(hasF ? L.sigW : L.stampW) * PT, 90 * PT], alignment: L.sigAlign });
   }
-  if (p.nome) sig.push({ text: p.nome, alignment: L.sigAlign, margin: [0, 2, 0, 0] });
   body.push({ unbreakable: true, stack: sig });
 
   return toBlob({

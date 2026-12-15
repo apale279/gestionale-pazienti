@@ -145,8 +145,9 @@ export async function buildDocx(profile, d, layout) {
     body.push(new D.Paragraph({ spacing: { after: 60 }, alignment: L.justify ? D.AlignmentType.JUSTIFIED : D.AlignmentType.LEFT, children: grassetto(t).map((s) => new D.TextRun({ text: s.text, bold: s.bold, italics: s.italics, underline: s.underline ? {} : undefined })) }));
   }
 
-  // --- luogo, data, timbro e firma ---
-  body.push(new D.Paragraph({ spacing: { before: 400 }, alignment: AL[L.sigAlign], children: [new D.TextRun({ text: [p.luogo, itDate(d.data)].filter(Boolean).join(", ") })] }));
+  // --- in fondo: nome del medico, poi luogo e data, poi firma e timbro ---
+  if (p.nome) body.push(new D.Paragraph({ spacing: { before: 400, after: 60 }, alignment: AL[L.sigAlign], children: [new D.TextRun({ text: p.nome })] }));
+  body.push(new D.Paragraph({ spacing: { before: p.nome ? 0 : 400, after: 120 }, alignment: AL[L.sigAlign], children: [new D.TextRun({ text: [p.luogo, itDate(d.data)].filter(Boolean).join(", ") })] }));
   const hasF = !!p.firmaData, hasT = !!p.timbroData;
   if (hasF && hasT) {
     const cell = async (url, w, h, right) => new D.TableCell({ borders: noBorders, width: { size: 50, type: D.WidthType.PERCENTAGE },
@@ -158,7 +159,6 @@ export async function buildDocx(profile, d, layout) {
   } else if (hasF || hasT) {
     body.push(new D.Paragraph({ alignment: AL[L.sigAlign], children: [await imageRun(hasF ? p.firmaData : p.timbroData, hasF ? L.sigW : L.stampW, 140)] }));
   }
-  if (p.nome) body.push(new D.Paragraph({ alignment: AL[L.sigAlign], children: [new D.TextRun({ text: p.nome })] }));
 
   const footer = new D.Footer({ children: [new D.Paragraph({ alignment: D.AlignmentType.CENTER, children: p.piede ? [new D.TextRun({ text: p.piede, size: 16, color: "666666" })] : [] })] });
   const [mt, mb, ml, mr] = MARGINS[L.margin] || MARGINS.normal;
@@ -198,9 +198,9 @@ export function previewHtml(profile, d, esc, layout) {
     <h3 style="text-align:${L.titleAlign};font-size:${px(L.bodySize + 3)}">${esc((d.titolo || d.tipo || "").toUpperCase())}</h3>
     <p style="margin:0 0 10px"><b>Paziente:</b> ${esc(d.paziente || "")}${(d.extraLines || []).map(([l, v]) => `<br><b>${esc(l)}:</b> ${esc(v)}`).join("")}<br><b>Data:</b> ${esc(itDate(d.data))}</p>
     <div style="text-align:${L.justify ? "justify" : "left"}">${body}</div>
-    <p style="text-align:${L.sigAlign};margin:18px 0 0">${esc([p.luogo, itDate(d.data)].filter(Boolean).join(", "))}</p>
+    ${p.nome ? `<p style="text-align:${L.sigAlign};margin:18px 0 0">${esc(p.nome)}</p>` : ""}
+    <p style="text-align:${L.sigAlign};margin:${p.nome ? "3px" : "18px"} 0 0">${esc([p.luogo, itDate(d.data)].filter(Boolean).join(", "))}</p>
     ${sigRow}
-    ${p.nome ? `<p style="text-align:${L.sigAlign};margin:6px 0 0">${esc(p.nome)}</p>` : ""}
     ${p.piede ? `<div style="font-size:11px;color:#666;text-align:center;margin-top:24px">${esc(p.piede)}</div>` : ""}
   </div>`;
 }
