@@ -350,12 +350,21 @@ async function leggiPartiZip(buf, nomeParte) {
   throw new Error("contenuto del Word non trovato");
 }
 const deXml = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
-function paragrafiDocx(xml) { // testo di ogni paragrafo del corpo (le tabelle di logo e timbro sono escluse)
+function paragrafiDocx(xml, marca = false) { // testo di ogni paragrafo del corpo (le tabelle di logo e timbro sono escluse); con marca=true il grassetto torna tra asterischi
   const corpo = xml.replace(/<w:tbl>[\s\S]*?<\/w:tbl>/g, "");
-  return [...corpo.matchAll(/<w:p[ >][\s\S]*?<\/w:p>|<w:p\/>/g)]
-    .map((m) => deXml([...m[0].matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:tab\/>/g)].map((t) => (t[1] === undefined ? "\t" : t[1])).join("")));
+  return [...corpo.matchAll(/<w:p[ >][\s\S]*?<\/w:p>|<w:p\/>/g)].map((m) => {
+    let out = "", aperto = false;
+    for (const r of m[0].matchAll(/<w:r[ >][\s\S]*?<\/w:r>/g)) {
+      const t = [...r[0].matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:tab\/>/g)].map((x) => (x[1] === undefined ? "\t" : x[1])).join("");
+      if (!t) continue;
+      const g = marca && /<w:b\/>|<w:b w:val="(?:1|true|on)"\/>/.test((r[0].match(/<w:rPr>[\s\S]*?<\/w:rPr>/) || [""])[0]);
+      if (g !== aperto) { out += "*"; aperto = g; }
+      out += t;
+    }
+    return deXml(out + (aperto ? "*" : ""));
+  });
 }
-function datiDaParagrafi(par, fileName) {
+function datiDaParagrafi(par, fileName, parB = par) {
   const iP = par.findIndex((t) => /^Paziente: /.test(t));
   const iD = par.findIndex((t, i) => i > iP && /^Data: \d{2}\/\d{2}\/\d{4}$/.test(t));
   if (iP < 0 || iD < 0) throw new Error("non ha la forma dei documenti del gestionale");
@@ -367,14 +376,14 @@ function datiDaParagrafi(par, fileName) {
   const tipo = CONFIG.docTypes.find((t) => sanitizeName(t) === dalNome) || CONFIG.docTypes.find((t) => t.toUpperCase() === titoloDoc) || CONFIG.docTypes[0];
   return {
     tipo, data: `${a}-${m}-${g}`, titolo: titoloDoc && titoloDoc !== tipo.toUpperCase() ? titoloDoc : "",
-    testo: par.slice(iD + 1, iF).join("\n"), paziente: par[iP].slice(10),
+    testo: parB.slice(iD + 1, iF).join("\n"), paziente: par[iP].slice(10),
     extraLines: par.slice(iP + 1, iD).map((t) => { const k = t.indexOf(": "); return k > 0 ? [t.slice(0, k), t.slice(k + 2)] : null; }).filter(Boolean),
   };
 }
 async function importaDocx(p, fileName) {
   const blob = await S.drive.blob(join(p.path, fileName));
   const xml = await leggiPartiZip(await blob.arrayBuffer(), "word/document.xml");
-  return datiDaParagrafi(paragrafiDocx(xml), fileName);
+  return datiDaParagrafi(paragrafiDocx(xml), fileName, paragrafiDocx(xml, true));
 }
 // OneDrive può rifiutare di sostituire un file "bloccato" (errore 423: aperto in Word o in anteprima, o chiuso da pochi minuti).
 // Prima si riprova da soli un paio di volte (il blocco spesso passa in pochi secondi).
@@ -747,12 +756,12 @@ function viewNewPatient(isBmc) {
 
 // ---------- nuovo documento ----------
 const TEXTS = {
-  Visita: "Motivo della visita:\n\nAnamnesi:\n\nEsame obiettivo:\n\nConclusioni e terapia:\n",
+  Visita: "*Motivo della visita:*\n\n*Anamnesi:*\n\n*Esame obiettivo:*\n\n*Conclusioni e terapia:*\n",
   Certificato: "Si certifica che il/la paziente sopra indicato/a è stato/a visitato/a in data odierna e presenta:\n\n\nIl presente certificato viene rilasciato su richiesta dell'interessato/a per gli usi consentiti dalla legge.",
-  Referto: "Quesito clinico:\n\nEsame eseguito:\n\nReperti:\n\nConclusioni:\n",
+  Referto: "*Quesito clinico:*\n\n*Esame eseguito:*\n\n*Reperti:*\n\n*Conclusioni:*\n",
   Relazione: "Egregio Collega,\n\nsi relaziona in merito al/alla paziente sopra indicato/a.\n\n\nCordiali saluti.",
-  Anamnesi: "Anamnesi familiare:\n\nAnamnesi fisiologica:\n\nAnamnesi patologica remota:\n\nAnamnesi patologica prossima:\n",
-  Ricetta: "Si prescrive:\n\n",
+  Anamnesi: "*Anamnesi familiare:*\n\n*Anamnesi fisiologica:*\n\n*Anamnesi patologica remota:*\n\n*Anamnesi patologica prossima:*\n",
+  Ricetta: "*Si prescrive:*\n\n",
   Consenso: "Il/La sottoscritto/a, dopo aver ricevuto adeguata informazione, acconsente al trattamento proposto e al trattamento dei dati personali ai sensi del Reg. UE 2016/679.",
   Lettera: "", Nota: "",
 };
@@ -794,7 +803,7 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
     if (on) {
       const mie = new Set(Object.values(sanRighe)); let i = 0;
       while (i < righe.length && mie.has(righe[i])) i++; // dopo le righe già importate
-      sanRighe[k] = label + ": " + sanVal[k];
+      sanRighe[k] = "*" + label + ":* " + sanVal[k];
       righe.splice(i, 0, sanRighe[k]); if (i === 0) righe.splice(1, 0, ""); // riga vuota di separazione dal resto
     } else {
       const i = righe.indexOf(sanRighe[k]);

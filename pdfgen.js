@@ -1,5 +1,5 @@
 // Generazione PDF (testo vero, non immagine) per documento generico e referto BMC, con la libreria pdfmake.
-import { mergeLayout, headerLines, itDate, imgSize } from "./docgen.js";
+import { mergeLayout, headerLines, itDate, imgSize, grassetto } from "./docgen.js";
 import { oneLine, filled, ANAMNESI, ESAME, VITALS_W, vitals, visitLine, consenso1, firmaPaziente, CONSENSO_2, CONSENSO_3, FIRMA_PAZ } from "./bmcdoc.js";
 
 const A4W = 595.28;
@@ -76,7 +76,7 @@ export async function buildPdf(profile, d, layout) {
   body.push({ text: [{ text: "Paziente: ", bold: true }, d.paziente || ""], margin: [0, 0, 0, 3] });
   for (const [l, v] of d.extraLines || []) body.push({ text: [{ text: l + ": ", bold: true }, String(v)], margin: [0, 0, 0, 3] });
   body.push({ text: [{ text: "Data: ", bold: true }, itDate(d.data)], margin: [0, 0, 0, 12] });
-  for (const t of (d.testo || "").split("\n")) body.push({ text: t || " ", alignment: L.justify ? "justify" : "left", margin: [0, 0, 0, 3] }); // stessa interlinea delle righe in alto: Invio = riga dopo, doppio Invio = riga vuota
+  for (const t of (d.testo || "").split("\n")) body.push({ text: t ? grassetto(t).map((s) => ({ text: s.text, bold: s.bold })) : " ", alignment: L.justify ? "justify" : "left", margin: [0, 0, 0, 3] }); // stessa interlinea delle righe in alto: Invio = riga dopo, doppio Invio = riga vuota
 
   const sig = [];
   sig.push({ text: [p.luogo, itDate(d.data)].filter(Boolean).join(", "), alignment: L.sigAlign, margin: [0, 22, 0, 4] });

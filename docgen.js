@@ -39,7 +39,17 @@ const MARGINS = { narrow: [720, 720, 900, 900], normal: [1000, 1000, 1300, 1300]
 
 export const mergeLayout = (l) => ({ ...DEFAULT_LAYOUT, ...(l || {}), show: { ...DEFAULT_LAYOUT.show, ...((l || {}).show || {}) } });
 
-export const itDate = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ""); return m ? `${m[3]}/${m[2]}/${m[1]}` : iso || ""; };
+// Grassetto nel testo: *parola* o **parola** → in grassetto (Word, PDF, anteprima). Un asterisco solo, senza coppia, resta com'è.
+export function grassetto(t) {
+  const out = []; let last = 0;
+  for (const m of String(t).matchAll(/\*\*(.+?)\*\*|\*(.+?)\*/g)) {
+    if (m.index > last) out.push({ text: t.slice(last, m.index), bold: false });
+    out.push({ text: m[1] ?? m[2], bold: true }); last = m.index + m[0].length;
+  }
+  if (last < t.length) out.push({ text: t.slice(last), bold: false });
+  return out.length ? out : [{ text: "", bold: false }];
+}
+export const itDate =(iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ""); return m ? `${m[3]}/${m[2]}/${m[1]}` : iso || ""; };
 export const todayISO = () => { const d = new Date(), p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 
 export function docFileName(d) {
@@ -120,7 +130,7 @@ export async function buildDocx(profile, d, layout) {
   body.push(new D.Paragraph({ spacing: { after: 240 }, children: [new D.TextRun({ text: "Data: ", bold: true }), new D.TextRun(itDate(d.data))] }));
   for (const t of (d.testo || "").split("\n")) {
     // stessa interlinea delle righe in alto (Paziente, Anamnesi…): Invio = riga dopo; doppio Invio = riga vuota
-    body.push(new D.Paragraph({ spacing: { after: 60 }, alignment: L.justify ? D.AlignmentType.JUSTIFIED : D.AlignmentType.LEFT, children: [new D.TextRun({ text: t })] }));
+    body.push(new D.Paragraph({ spacing: { after: 60 }, alignment: L.justify ? D.AlignmentType.JUSTIFIED : D.AlignmentType.LEFT, children: grassetto(t).map((s) => new D.TextRun({ text: s.text, bold: s.bold })) }));
   }
 
   // --- luogo, data, timbro e firma ---
@@ -165,7 +175,7 @@ export function previewHtml(profile, d, esc, layout) {
   if (logo && L.logoPos === "sopra") head = `<div style="text-align:${L.hAlign}">${logo}${lines}</div>`;
   else if (logo) head = `<div style="display:flex;align-items:center;gap:12px;flex-direction:${L.logoPos === "destra" ? "row-reverse" : "row"}"><div>${logo}</div><div style="flex:1;text-align:${L.hAlign}">${lines}</div></div>`;
   else head = `<div style="text-align:${L.hAlign}">${lines}</div>`;
-  const body = (d.testo || "").split("\n").map((t) => `<p style="margin:0 0 3px">${esc(t) || "&nbsp;"}</p>`).join("");
+  const body = (d.testo || "").split("\n").map((t) => `<p style="margin:0 0 3px">${grassetto(t).map((s) => (s.bold ? `<b>${esc(s.text)}</b>` : esc(s.text))).join("") || "&nbsp;"}</p>`).join("");
   const pad = { narrow: "14px 16px", normal: "28px 32px", wide: "40px 48px" }[L.margin];
   const sigRow = p.firmaData && p.timbroData
     ? `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;flex-direction:${L.stampSide === "right" ? "row-reverse" : "row"}"><img src="${p.timbroData}" style="max-width:${L.stampW}px;max-height:90px"><img src="${p.firmaData}" style="max-width:${L.sigW}px;max-height:80px"></div>`
