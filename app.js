@@ -396,6 +396,37 @@ function dialogoBloccato(nomi) {
   });
 }
 const nomeDelGestionale = (n) => { const m = n.match(/^\d{4}_\d{2}_\d{2}_([^_]+)_/); return !!m && CONFIG.docTypes.some((t) => sanitizeName(t) === m[1]); };
+// ANTEPRIMA: mostra il contenuto in sola lettura da una copia scaricata. Il file su OneDrive non viene aperto
+// (niente Word online, niente blocchi): PDF e immagini si vedono nel browser; un Word si vede dal suo PDF gemello
+// (se aggiornato) oppure come testo.
+async function anteprima(p, f) {
+  const ext = extOf(f.name);
+  let gemello = null;
+  if (ext === "docx") {
+    const pdf = p.files.find((x) => x.sub === f.sub && x.name === f.name.replace(/\.docx$/i, ".pdf"));
+    // il PDF vale solo se non è più vecchio del Word (altrimenti mostrerebbe una versione superata)
+    if (pdf && (!f.modified || !pdf.modified || new Date(pdf.modified) >= new Date(f.modified) - 120000)) gemello = pdf;
+  }
+  const target = gemello || f, type = VIEW_MIME[extOf(target.name)];
+  if (type) {
+    const w = window.open("", "_blank");
+    try {
+      const url = URL.createObjectURL(new Blob([await S.drive.blob(target.path)], { type }));
+      if (w) w.location = url; else location.href = url;
+    } catch (e) { if (w) w.close(); toast("Impossibile aprire l'anteprima: " + e.message, true); }
+    return;
+  }
+  if (ext !== "docx") return toast("Anteprima non disponibile per questo tipo di file.");
+  const done = busy("Preparo l'anteprima…");
+  let testo;
+  try { testo = paragrafiDocx(await leggiPartiZip(await (await S.drive.blob(f.path)).arrayBuffer(), "word/document.xml")).join("\n"); }
+  catch (e) { done(); return toast("Anteprima non riuscita: " + e.message, true); }
+  done();
+  const close = modal(f.name, h("div", { class: "evmodal" },
+    h("p", { class: "muted small" }, "Sola lettura: solo il testo del Word, senza logo e impaginazione. Il file non è stato aperto."),
+    h("div", { style: "white-space:pre-wrap" }, testo.trim() || "(documento vuoto)")), [h("button", { class: "btn primary", onclick: () => close() }, "Chiudi")]);
+  document.querySelector(".modal:last-of-type")?.classList.add("wide");
+}
 // Apre il documento nel modulo di creazione, con i dati salvati.
 function viewEditDoc(key, fileName) {
   const p = patientByKey(key);
@@ -426,6 +457,7 @@ function fileRow(f, withMeta = true, p = null) {
     h("button", { class: "file", onclick: () => openFile(f) },
       h("span", { class: "ficon" }, icon(f.name)),
       h("span", { class: "fbody" }, h("span", { class: "fname" }, f.name), withMeta ? h("span", { class: "fmeta" }, [f.date ? itDate(f.date) : "", fmtSize(f.size)].filter(Boolean).join(" · ")) : null, tag)),
+    p && p.group !== "BMC" ? h("button", { class: "btn small appbtn", title: "Anteprima: sola lettura, non apre il file", onclick: () => anteprima(p, f) }, "👁") : null,
     evBtn,
     ed,
     ap ? h("a", { class: "btn small appbtn", href: ap.href, title: "Apri nell'app " + ap.label + " (sperimentale)" }, ap.label) : null,
@@ -765,16 +797,20 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
           const r = await guard(() => Promise.all([makeDocx(), makePdf()])); if (!r) return;
           let done = busy("Salvo Word e PDF nella cartella del paziente…");
           let up = null, upPdf = null, mode = conflict;
-          for (;;) { // si ricaricano solo i file non ancora salvati; se OneDrive li dà "bloccati" si chiede cosa fare
-            const prove = [];
-            if (!up) prove.push(caricaRiprovando(p, base(), r[0], mode).then((x) => { up = x; }).catch((e) => ({ e, nome: base() })));
-            if (!upPdf) prove.push(caricaRiprovando(p, pdfNameOf(base()), r[1], mode).then((x) => { upPdf = x; }).catch((e) => ({ e, nome: pdfNameOf(base()) })));
-            const errori = (await Promise.all(prove)).filter(Boolean);
-            if (!errori.length) break;
-            if (errori.some((x) => x.e.status !== 423)) { done(); return toast("Errore nel salvataggio: " + errori.find((x) => x.e.status !== 423).e.message, true); }
+          // Prima il Word, poi il PDF (mai insieme): se il Word è bloccato, non cambia niente e il PDF resta quello di prima.
+          const salvaParziale = async () => { if (up) { await saveEditData(p, up.name || base(), "doc", d); afterSave(p, [up]); } }; // il testo nuovo non si perde
+          for (;;) {
+            let errore = null, nomeErrore = "";
+            if (!up) { try { up = await caricaRiprovando(p, base(), r[0], mode); } catch (e) { errore = e; nomeErrore = base(); } }
+            if (!errore && !upPdf) { try { upPdf = await caricaRiprovando(p, pdfNameOf(up.name || base()), r[1], mode); } catch (e) { errore = e; nomeErrore = pdfNameOf(base()); } }
+            if (!errore) break;
+            if (errore.status !== 423) { done(); await salvaParziale(); return toast((up ? "Word salvato, PDF no: " : "Errore nel salvataggio: ") + errore.message, true); }
             done();
-            const scelta = await dialogoBloccato(errori.map((x) => x.nome));
-            if (scelta === "annulla") return toast("Non salvato: il file originale non è stato cambiato.");
+            const scelta = await dialogoBloccato([nomeErrore]);
+            if (scelta === "annulla") {
+              await salvaParziale();
+              return toast(up ? "Il Word è stato aggiornato ma il PDF no (era bloccato): premi di nuovo Salva modifiche tra poco." : "Non salvato: Word e PDF non sono stati cambiati.", !!up);
+            }
             if (scelta === "copia") { mode = "rename"; up = upPdf = null; } // copia nuova (“… 2”): l'originale non si tocca
             done = busy("Salvo Word e PDF nella cartella del paziente…");
           }
