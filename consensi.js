@@ -1,12 +1,12 @@
 // Consensi dello Studio: cure, privacy, telemedicina, test HIV. Testi dai moduli di ".Moduli consensi" (01, 02, 03, 04).
 // I dati del paziente (anagrafica) non si riscrivono nel testo: entrano nell'intestazione del documento.
-// Nel testo: {c:chiave|etichetta} = casella da spuntare · {t:chiave|etichetta|@campo} = campo da compilare (@campo = dato già noto: anagrafica o profilo del medico).
+// Nel testo: solo {@titolare} e {@titolareMail} (dati del medico dal profilo). Nessuna casella, nessun campo.
 
 const BL = "..................................."; // spazio da compilare a penna
 
 export const CONSENSI = [
   {
-    id: "cure", nomeBreve: "Cure", titolo: "Consenso informato alle cure", gruppi: [], richiede: [],
+    id: "cure", nomeBreve: "Cure", titolo: "Consenso informato alle cure",
     righe: [
       "*Il medico mi ha informato/a*",
       "• sulla mia situazione di salute, sulle cure e sugli accertamenti che propone, sui benefici attesi, sui rischi principali e sulle alternative, compreso non fare nulla;",
@@ -24,7 +24,7 @@ export const CONSENSI = [
     ],
   },
   {
-    id: "privacy", nomeBreve: "Privacy", titolo: "Informativa sul trattamento dei dati personali (art. 13 GDPR)", gruppi: [], richiede: [],
+    id: "privacy", nomeBreve: "Privacy", titolo: "Informativa sul trattamento dei dati personali (art. 13 GDPR)",
     righe: [
       "*Chi tratta i miei dati*",
       "Titolare del trattamento: {@titolare}.",
@@ -53,7 +53,7 @@ export const CONSENSI = [
     ],
   },
   {
-    id: "tele", nomeBreve: "Telemedicina", titolo: "Visita in telemedicina · informativa e consenso", gruppi: [], richiede: [],
+    id: "tele", nomeBreve: "Telemedicina", titolo: "Visita in telemedicina · informativa e consenso",
     righe: [
       "*Che cos'è*",
       "La televisita è una visita a distanza, in videochiamata o per messaggio, con gli strumenti che il medico e io scegliamo: WhatsApp o altre piattaforme simili (per esempio Zoom, Teams, Google Meet).",
@@ -75,7 +75,7 @@ export const CONSENSI = [
     ],
   },
   {
-    id: "hiv", nomeBreve: "HIV", titolo: "Test HIV · informazione e consenso (L. 135/1990 art. 5)", gruppi: [], richiede: [],
+    id: "hiv", nomeBreve: "HIV", titolo: "Test HIV · informazione e consenso (L. 135/1990 art. 5)",
     righe: [
       "*Test proposto*",
       "Ricerca di antigeni/RNA del virus HIV nel sangue.",
@@ -107,29 +107,22 @@ export function contesto(anag, profilo) {
   return { indirizzo: a.indirizzo || "", telefono: a.telefono || "", email: a.email || "", titolare, titolareMail: pr.email || "[email dello studio]" };
 }
 
-const TOK = /\{(c|t):([a-z0-9_]+)\|([^|}]*)(?:\|@([a-zA-Z]+))?\}|\{@([a-zA-Z]+)\}/g;
+// Nei testi restano solo i segnaposto dei dati noti: {@titolare}, {@titolareMail}. Nessuna casella e nessun campo da compilare.
+const TOK = /\{@([a-zA-Z]+)\}/g;
 
-// Una riga → parti: testo semplice, casella, campo, dato noto.
-export function partiRiga(riga, ctx, scelte = {}) {
+// Una riga → parti di testo (i segnaposto diventano il dato noto).
+export function partiRiga(riga, ctx) {
   const out = []; let i = 0, m; TOK.lastIndex = 0;
   while ((m = TOK.exec(riga))) {
     if (m.index > i) out.push({ txt: riga.slice(i, m.index) });
-    if (m[5]) out.push({ txt: ctx[m[5]] || "" });
-    else if (m[1] === "c") out.push({ c: m[2], label: m[3], on: !!scelte[m[2]] });
-    else out.push({ t: m[2], label: m[3], val: scelte[m[2]] !== undefined ? scelte[m[2]] : (m[4] ? ctx[m[4]] || "" : ""), manca: !!m[4] && !ctx[m[4]] });
+    out.push({ txt: ctx[m[1]] || "" });
     i = TOK.lastIndex;
   }
   if (i < riga.length) out.push({ txt: riga.slice(i) });
   return out;
 }
 
-// Testo del documento (Word/PDF/anteprima): *grassetto*, caselle ☒/☐, campi vuoti come puntini.
-export function testoConsenso(def, ctx, scelte = {}, segnala = false) { // segnala: i dati mancanti si scrivono "(!) DA COMPILARE" (solo nel consenso firmato)
-  return def.righe.map((r) => partiRiga(r, ctx, scelte).map((p) =>
-    p.txt !== undefined ? p.txt : p.c ? (p.on ? "[X] " : "[  ] ") + p.label : (p.val || "").trim() || (p.manca && segnala ? "(!) DA COMPILARE" : "..................")).join("")).join("\n");
-}
-
-// Le scelte sono complete? (serve una risposta ACCONSENTO/NON ACCONSENTO dove prevista)
-export function mancano(def, scelte = {}) {
-  return (def.richiede || []).length && !def.richiede.some((k) => scelte[k]) ? "Scegli ACCONSENTO oppure NON ACCONSENTO." : "";
+// Testo del documento (PDF/anteprima): *grassetto* resta con gli asterischi.
+export function testoConsenso(def, ctx) {
+  return def.righe.map((r) => partiRiga(r, ctx).map((p) => p.txt).join("")).join("\n");
 }

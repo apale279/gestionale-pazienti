@@ -215,9 +215,6 @@ body.noscroll { overflow: hidden; }
 /* Consensi */
 .conswrap { margin: 12px 0; line-height: 1.5; }
 .consriga { margin: 0 0 8px; }
-.conscheck { display: inline-flex; align-items: center; gap: 4px; margin: 2px 8px 2px 0; white-space: normal; }
-.conscheck input { width: 22px; height: 22px; }
-.consfield { display: inline-block; width: min(100%, 260px); margin: 2px 4px; }
 
 /* richieste al paziente */
 .rcbox{display:flex;flex-direction:column;gap:12px;max-height:65vh;overflow:auto}
@@ -227,14 +224,11 @@ body.noscroll { overflow: hidden; }
 .rcriga .rctx{flex:1}
 .rcvoce{border:1px solid var(--line,#d6dcda);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:6px}
 .rcvoce.conflitto{background:#FFF6D6;border-color:#E0B93A}
-.consfield.manca { border-color: #c0392b; background: #fdecea; }
 .consrow { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); list-style: none; }
 .consnome { font-weight: 600; }
 .consstato.ok { color: #1b7a3d; font-weight: 600; }
 .consstato.no { color: #b25e00; font-weight: 600; }
 .consalert { margin: 6px 0; padding: 8px 10px; border-radius: 10px; background: #fdecea; color: #8a1f12; }
-.consdati { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
-.consmanca { color: #b3261e; font-weight: 600; }
 /* firma con lo schermo in orizzontale: tutto lo spazio al tratto, bottoni in una riga sola */
 @media (orientation: landscape) and (max-height: 520px) {
   .signfull { gap: 4px; padding: 6px 12px calc(6px + env(safe-area-inset-bottom)); }

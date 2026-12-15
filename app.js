@@ -7,7 +7,7 @@ import { GraphDrive, DemoDrive } from "./drive.js";
 import { scan, buildPlan, applyPlan, sanitizeName, extOf, stripExt, fileDate } from "./indexer.js";
 import { buildPdf, buildBmcPdf, buildPhotosPdf } from "./pdfgen.js";
 import { creaRichieste } from "./richieste-ui.js";
-import { CONSENSI, consensoDef, contesto, partiRiga, testoConsenso, mancano } from "./consensi.js";
+import { CONSENSI, consensoDef, contesto, partiRiga, testoConsenso } from "./consensi.js";
 import { apriFirma, normalizzaFirma, nuovaChiave, nuovoToken, decifraFirma } from "./firma.js";
 import { DEFAULT_BMC, EMPTY_BMC_DOC, buildBmcDocx, bmcFileName, bmcHtml, printHtml, firmaPaziente } from "./bmcdoc.js";
 import { buildDocx, grassetto, docFileName, previewHtml, itDate, todayISO, EMPTY_PROFILE, DEFAULT_LAYOUT, FONTS, mergeLayout } from "./docgen.js";
@@ -1348,7 +1348,7 @@ function sanitariValore(s, k) {
 function datiConsenso(p, meta, def, scelte, firma) {
   const a = meta.anagrafica || {};
   const extraLines = ANAG_DOC.filter(([k]) => a[k] || OBBLIGATORI_CONS.includes(k)).map(([k, l]) => [k === "nascita" ? etichettaNascita(a.sesso) : k === "luogoNascita" ? etichettaLuogoNato(a.sesso) : l, a[k] ? (k === "nascita" ? itDate(a[k]) : a[k]) : "(!) DA COMPILARE"]);
-  return { tipo: "Consenso", nomeBreve: def.nomeBreve, titolo: def.titolo, data: todayISO(), paziente: patientFullName(p, meta), extraLines, sesso: a.sesso || "",
+  return { tipo: "Consenso", nomeBreve: def.nomeBreve, titolo: def.titolo, data: firma && firma.quando ? String(firma.quando).slice(0, 10) : todayISO(), paziente: patientFullName(p, meta), extraLines, sesso: a.sesso || "",
     testo: testoConsenso(def, contesto(a, S.st.profile), scelte, true), consenso: true, firmaPaz: firma ? firma.dataUrl : "", firmatoIl: firma ? firma.quando : "" };
 }
 // Salva il consenso FIRMATO (solo PDF) e lo registra nel file del paziente. Il chiamante poi salva meta.
@@ -1379,7 +1379,7 @@ function cardConsensi(p) {
           !r ? h("button", { class: "btn small", onclick: () => scarica(c) }, "📄 Scarica PDF") : null,
           h("a", { class: "btn small", href: "#/consenso/" + pk + "/" + c.id }, r ? "Rifai" : "✍️ Firma PDF"))); };
     box.replaceChildren(h("h4", {}, "Consensi"),
-      daFirmare && manca.length ? h("p", { class: "consalert" }, "⚠︎ Mancano dati del paziente: " + manca.join(", ") + ". Completali prima della firma: nel consenso compaiono come “DA COMPILARE”.") : "",
+      daFirmare && manca.length ? h("p", { class: "consalert" }, "⚠︎ Mancano dati del paziente: " + manca.join(", ") + ". Senza questi non si può firmare al PC.") : "",
       h("ul", { class: "files" }, CONSENSI.map(riga)),
       h("p", { class: "muted small" }, "Il PDF si crea solo quando lo scarichi o lo fai firmare, con i dati del paziente di quel momento. Per il link usa “📨 Richiedi dati”."));
   };
@@ -1388,7 +1388,7 @@ function cardConsensi(p) {
   box.dataset.v = "1"; document.addEventListener("metasalvata", ascolta);
   return box;
 }
-// Schermata di firma: dati del paziente, testo con caselle e campi, poi la firma con il dito.
+// Schermata di firma: solo il testo del consenso, poi la firma con il dito.
 function viewConsenso(pk, id) {
   const p = patientByKey(pk), def = consensoDef(id);
   const sec = h("section", { class: "card" }, h("div", { class: "spinner" }));
@@ -1396,14 +1396,8 @@ function viewConsenso(pk, id) {
   loadMeta(p).then(async (meta) => {
     const a = meta.anagrafica || {}, ctx = contesto(a, S.st.profile), scelte = {};
     const rec = (meta.consensi || []).find((r) => r.id === id);
-    const gruppo = (k) => (def.gruppi || []).find((g) => g.includes(k));
     const manca = datiMancanti(meta);
-    const righe = def.righe.map((riga) => h("p", { class: "consriga" }, partiRiga(riga, ctx, scelte).map((x) => {
-      if (x.txt !== undefined) return grassetto(x.txt).map((s) => (s.bold ? h("b", {}, s.text) : s.text));
-      if (x.c) { const inp = h("input", { type: "checkbox", onchange: (e) => { scelte[x.c] = e.target.checked; if (e.target.checked) for (const o of gruppo(x.c) || []) if (o !== x.c) { scelte[o] = false; const el = sec.querySelector(`input[data-c="${o}"]`); if (el) el.checked = false; } } });
-        inp.dataset.c = x.c; return h("label", { class: "conscheck" }, inp, " " + x.label); }
-      return h("input", { class: "consfield" + (x.manca && !x.val ? " manca" : ""), value: x.val, placeholder: x.manca ? "⚠ manca: " + x.label : x.label, "aria-label": x.label, oninput: (e) => { scelte[x.t] = e.target.value; } });
-    })));
+    const righe = def.righe.map((riga) => h("p", { class: "consriga" }, partiRiga(riga, ctx).flatMap((x) => grassetto(x.txt).map((t) => (t.bold ? h("b", {}, t.text) : t.text)))));
     sec.replaceChildren(
       h("h2", {}, def.titolo),
       manca.length ? h("a", { class: "banner", href: "#/p/" + encodeURIComponent(p.path) }, "⚠︎ Mancano: " + manca.join(", ") + ". Completa prima i dati del paziente › ") : "",
@@ -1412,7 +1406,7 @@ function viewConsenso(pk, id) {
       h("div", { class: "btnrow" },
         h("a", { class: "btn", href: "#/p/" + encodeURIComponent(p.path) }, "Annulla"),
         h("button", { class: "btn primary", onclick: async () => {
-          const m = mancano(def, scelte); if (m) return toast(m, true);
+          if (manca.length) return toast("Prima completa: " + manca.join(", ") + " (scheda del paziente)", true);
           const r = await apriFirma({ titolo: "Firma per consenso", conferma: "Conferma firma" }); if (!r) return;
           const dt = new Date(), z = (n) => String(n).padStart(2, "0");
           const quando = `${dt.getFullYear()}-${z(dt.getMonth() + 1)}-${z(dt.getDate())}T${z(dt.getHours())}:${z(dt.getMinutes())}`;

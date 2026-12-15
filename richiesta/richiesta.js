@@ -1,6 +1,6 @@
 // Pagina del paziente: non legge nulla di lui. Mostra un modulo vuoto o un consenso da firmare, cifra la risposta sul telefono e la invia.
 import { cifra, decifraConChiave } from "../rcrypto.js";
-import { consensoDef, partiRiga, mancano } from "../consensi.js";
+import { consensoDef, partiRiga } from "../consensi.js";
 
 const API = "https://richieste-paziente.apale279.workers.dev";
 const m = document.getElementById("m"), passo = document.getElementById("passo");
@@ -61,29 +61,16 @@ function modulo(req, dopo, n = 0, tot = 0) {
 const grassetto = (t) => t.split(/(\*[^*]+\*)/).filter(Boolean).map((x) => (/^\*[^*]+\*$/.test(x) ? h("b", {}, x.slice(1, -1)) : x));
 const oraLocale = () => { const d = new Date(), z = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}T${z(d.getHours())}:${z(d.getMinutes())}`; };
 
-// Consenso dello Studio: solo testo, caselle e campi, poi la firma. I dati anagrafici non si mostrano: finiscono nel PDF dal lato del medico.
+// Consenso dello Studio: solo testo, poi la firma. I dati anagrafici non si mostrano: finiscono nel PDF dal lato del medico.
 function consenso(req, info, dopo, n = 1, tot = 1) {
   passo.textContent = tot > 1 ? `Passo ${n} di ${tot}` : "";
   const def = consensoDef(info.id);
   if (!def) return errore("Questo consenso non è disponibile. Chiedi al medico di rimandare il link.");
   const scelte = info.scelte || {};
-  const gruppo = (k) => (def.gruppi || []).find((g) => g.includes(k));
-  const msg = h("div", { class: "msg", role: "alert" });
-  const righe = def.righe.map((riga) => h("p", { class: "consriga" }, partiRiga(riga, info.ctx || {}, scelte).flatMap((x) => {
-    if (x.txt !== undefined) return grassetto(x.txt);
-    if (x.c) {
-      const inp = h("input", { type: "checkbox", "data-c": x.c, checked: !!x.on });
-      inp.addEventListener("change", () => { scelte[x.c] = inp.checked; if (inp.checked) for (const o of gruppo(x.c) || []) if (o !== x.c) { scelte[o] = false; const el = m.querySelector(`input[data-c="${o}"]`); if (el) el.checked = false; } });
-      return h("label", { class: "conscheck" }, inp, " " + x.label);
-    }
-    const f = h("input", { class: "consfield", type: "text", value: x.val || "", placeholder: x.label, "aria-label": x.label, autocomplete: "off" });
-    if (x.val) scelte[x.t] = x.val;
-    f.addEventListener("input", () => { scelte[x.t] = f.value; });
-    return f;
-  })));
+  const righe = def.righe.map((riga) => h("p", { class: "consriga" }, partiRiga(riga, info.ctx || {}).flatMap((x) => grassetto(x.txt))));
   const avanti = h("button", { class: "primary", type: "button" }, "Continua: firma per consenso");
-  avanti.addEventListener("click", () => { const e = mancano(def, scelte); if (e) { msg.textContent = e; return; } firma(req, info, def, scelte, dopo, n, tot); });
-  mostra(h("h1", {}, def.titolo), h("div", { class: "testo2" }, righe), msg, avanti);
+  avanti.addEventListener("click", () => { firma(req, info, def, scelte, dopo, n, tot); });
+  mostra(h("h1", {}, def.titolo), h("div", { class: "testo2" }, righe), avanti);
 }
 
 function firma(req, info, def, scelte, dopo, n, tot) {

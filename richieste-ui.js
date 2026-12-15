@@ -32,17 +32,23 @@ export function creaRichieste(c) {
   const registra = (path) => scriviReg([...leggiReg(), path]);
   const deregistra = (path) => scriviReg(leggiReg().filter((x) => x !== path));
   let sorvegliando = false;
+  const recente = (v) => Date.now() - Date.parse(v.creata) < 7 * 86400000; // oltre 7 giorni non si controlla più da sola (il tasto "Controlla le risposte" resta)
+  const aperta = (v) => v.kind === "richiesta" && Array.isArray(v.fatto) && recente(v);
+  const pausa = new Map(); // path -> ora del prossimo tentativo, dopo un errore
   async function controllaTutte() {
-    if (sorvegliando || !S.drive || !S.sc) return;
+    // prima le impostazioni: senza profilo il PDF uscirebbe senza nome, firma e timbro del medico, e la risposta andrebbe persa
+    if (sorvegliando || !S.drive || !S.sc || !S.stDone || S.stErr) return;
     sorvegliando = true;
     try {
       for (const path of leggiReg()) {
-        const p = (S.sc.patients || []).find((x) => x.path === path); // mai BMC
-        if (!p) continue;
+        const p = (S.sc.patients || []).find((x) => x.path === path);
+        if (!p || p.group === "BMC") continue; // mai BMC
+        if ((pausa.get(path) || 0) > Date.now()) continue;
         try {
           const meta = await loadMeta(p);
-          if (!(meta.richieste || []).some((v) => v.kind === "richiesta" && Array.isArray(v.fatto))) { deregistra(path); continue; }
+          if (!(meta.richieste || []).some(aperta)) { deregistra(path); continue; }
           const n = await elabora(p, meta);
+          if ((meta.richieste || []).some((v) => errori.has(v.id))) pausa.set(path, Date.now() + 10 * 60000); // errore ripetuto: riprova tra 10 minuti, non ogni minuto
           if (n) toast("Consenso firmato: PDF salvato nella cartella di " + p.name);
         } catch { /* ritenta al prossimo giro */ }
       }
@@ -118,9 +124,10 @@ export function creaRichieste(c) {
       }
       const r = await cassetta("PUT", "/q/" + id, JSON.stringify(req));
       if (r.status !== 201) throw new Error("cassetta " + r.status);
-      voce = { id, kind: "richiesta", creata: new Date().toISOString(), priv, chiave, campi: campi.map(({ k, label, g }) => ({ k, label, g })), consensi: cons.map((x) => ({ id: x.id, nome: x.nomeBreve })), fatto: [] };
-      meta.richieste = [...(meta.richieste || []), voce];
+      const nuova = { id, kind: "richiesta", creata: new Date().toISOString(), priv, chiave, campi: campi.map(({ k, label, g }) => ({ k, label, g })), consensi: cons.map((x) => ({ id: x.id, nome: x.nomeBreve })), fatto: [] };
+      meta.richieste = [...(meta.richieste || []), nuova];
       await saveMeta(p, meta);
+      voce = nuova; // il link si mostra solo se la chiave privata è stata salvata: senza, le risposte non si potrebbero aprire
       registra(p.path);
     } catch (e) { toast("Errore: " + e.message, true); }
     done();
@@ -176,7 +183,7 @@ export function creaRichieste(c) {
       try { await elabora(p, metaCorrente); } finally { controllando = false; }
       disegna(metaCorrente);
     }
-    loadMeta(p).then((meta) => { metaCorrente = meta; disegna(meta); if ((meta.richieste || []).length) { registra(p.path); ricontrolla(); } });
+    loadMeta(p).then((meta) => { metaCorrente = meta; disegna(meta); if ((meta.richieste || []).length) { if (meta.richieste.some(aperta)) registra(p.path); ricontrolla(); } });
     return box;
   }
 
