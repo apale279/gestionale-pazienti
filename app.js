@@ -372,6 +372,25 @@ async function importaDocx(p, fileName) {
   const xml = await leggiPartiZip(await blob.arrayBuffer(), "word/document.xml");
   return datiDaParagrafi(paragrafiDocx(xml), fileName);
 }
+// OneDrive può rifiutare di sostituire un file "bloccato" (errore 423: aperto in Word o in anteprima, o chiuso da pochi minuti).
+// Prima si riprova da soli un paio di volte (il blocco spesso passa in pochi secondi).
+async function caricaRiprovando(p, nome, blob, conflict) {
+  for (let i = 0; ; i++) {
+    try { return await S.drive.upload(p.path, nome, blob, conflict); }
+    catch (e) { if (e.status !== 423 || i >= 2) throw e; await new Promise((r) => setTimeout(r, 2500 * (i + 1))); }
+  }
+}
+function dialogoBloccato(nomi) {
+  return new Promise((res) => {
+    const fine = (v) => () => { close(); res(v); };
+    const close = modal("OneDrive non permette di sostituire il file",
+      h("div", {}, h("p", {}, nomi.join(" · ")),
+        h("p", { class: "muted small" }, "OneDrive lo segnala come bloccato. Succede se il file è aperto in Word o in un'anteprima, ma anche per qualche minuto dopo averlo chiuso (anche da un altro dispositivo). Riprova tra poco, oppure salva una copia nuova: l'originale non viene toccato.")),
+      [h("button", { class: "btn", onclick: fine("annulla") }, "Annulla"),
+       h("button", { class: "btn", onclick: fine("copia") }, "Salva come copia"),
+       h("button", { class: "btn primary", onclick: fine("riprova") }, "Riprova")]);
+  });
+}
 const nomeDelGestionale = (n) => { const m = n.match(/^\d{4}_\d{2}_\d{2}_([^_]+)_/); return !!m && CONFIG.docTypes.some((t) => sanitizeName(t) === m[1]); };
 // Apre il documento nel modulo di creazione, con i dati salvati.
 function viewEditDoc(key, fileName) {
@@ -740,10 +759,21 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
         h("button", { class: "btn", onclick: async () => { const b = await guard(makeDocx); if (b) saveBlob(b, base()); } }, "⬇︎ Word"),
         h("button", { class: "btn primary", onclick: async () => {
           const r = await guard(() => Promise.all([makeDocx(), makePdf()])); if (!r) return;
-          const done = busy("Salvo Word e PDF nella cartella del paziente…");
-          let up, upPdf;
-          try { [up, upPdf] = await Promise.all([S.drive.upload(p.path, base(), r[0], conflict), S.drive.upload(p.path, pdfNameOf(base()), r[1], conflict)]); }
-          catch (e) { done(); return toast("Errore nel salvataggio" + (e.status === 423 ? ": il file è aperto in Word, chiudilo e riprova" : ": " + e.message), true); }
+          let done = busy("Salvo Word e PDF nella cartella del paziente…");
+          let up = null, upPdf = null, mode = conflict;
+          for (;;) { // si ricaricano solo i file non ancora salvati; se OneDrive li dà "bloccati" si chiede cosa fare
+            const prove = [];
+            if (!up) prove.push(caricaRiprovando(p, base(), r[0], mode).then((x) => { up = x; }).catch((e) => ({ e, nome: base() })));
+            if (!upPdf) prove.push(caricaRiprovando(p, pdfNameOf(base()), r[1], mode).then((x) => { upPdf = x; }).catch((e) => ({ e, nome: pdfNameOf(base()) })));
+            const errori = (await Promise.all(prove)).filter(Boolean);
+            if (!errori.length) break;
+            if (errori.some((x) => x.e.status !== 423)) { done(); return toast("Errore nel salvataggio: " + errori.find((x) => x.e.status !== 423).e.message, true); }
+            done();
+            const scelta = await dialogoBloccato(errori.map((x) => x.nome));
+            if (scelta === "annulla") return toast("Non salvato: il file originale non è stato cambiato.");
+            if (scelta === "copia") { mode = "rename"; up = upPdf = null; } // copia nuova (“… 2”): l'originale non si tocca
+            done = busy("Salvo Word e PDF nella cartella del paziente…");
+          }
           await saveEditData(p, (up && up.name) || base(), "doc", d); // dati per poterlo riaprire e modificare
           await linkAfterSave(p, evSel, [up, upPdf]);
           done(); afterSave(p, [up, upPdf]);
