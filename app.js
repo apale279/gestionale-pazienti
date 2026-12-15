@@ -243,10 +243,13 @@ function renderList() {
   const r = route();
   if (!$("#q")) { // prima volta: si costruisce la struttura dell'elenco
     list.replaceChildren(
-      h("div", { class: "searchrow" },
-        h("input", { id: "q", type: "search", placeholder: "Cerca paziente o documento…", autocomplete: "off", value: S.q, oninput: (e) => { S.q = e.target.value; renderItems(); } }),
-        h("a", { id: "newbtn", class: "btn primary", href: "#/paziente" }, "+ Nuovo")),
-      h("div", { id: "chips", class: "tabs" }), h("div", { id: "sync", class: "sync" }), h("div", { id: "banner" }), h("div", { id: "items" }));
+      h("div", { class: "lband" },
+        h("div", { class: "ltitle" }, h("h1", {}, "Pazienti"), h("div", { id: "lcount", class: "muted small" })),
+        h("div", { class: "searchrow" },
+          h("input", { id: "q", type: "search", placeholder: "Cerca paziente o documento…", autocomplete: "off", value: S.q, oninput: (e) => { S.q = e.target.value; renderItems(); } }),
+          h("a", { id: "newbtn", class: "btn primary", href: "#/paziente" }, "+ Nuovo")),
+        h("div", { id: "chips", class: "tabs" })),
+      h("div", { id: "sync", class: "sync" }), h("div", { id: "banner" }), h("div", { id: "items" }));
   }
   const nl = S.sc.loose.length;
   $("#banner").replaceChildren(...[
@@ -258,6 +261,7 @@ function renderList() {
 function renderItems(active) {
   if (active === undefined) { const r = route(); active = r.name === "p" ? r.arg : null; }
 
+  document.body.dataset.tab = S.tab; // la schermata iniziale dello Studio si vede a tutta larghezza
   const q = norm(S.q.trim());
   const lists = { studio: S.sc.patients, bmc: S.sc.bmc };
   const label = { studio: "Studio", bmc: "BMC" };
@@ -265,9 +269,11 @@ function renderItems(active) {
   $("#chips").replaceChildren(S.tab === "bmc"
     ? h("div", { class: "bmchead" }, h("button", { class: "btn small", onclick: () => { setTab("studio"); renderItems(); } }, "‹ Pazienti"), h("span", { class: "bmctitle" }, "BMC · visite assicurative"))
     : lists.bmc.length ? h("button", { class: "bmclink", onclick: () => { setTab("bmc"); renderItems(); } }, `BMC (${lists.bmc.length}) ›`) : "");
-  const nb = $("#newbtn");
+  const nd = lists.studio.reduce((s, p) => s + p.files.length, 0);
+  $("#lcount").textContent = S.tab === "bmc" ? "BMC" : S.sc.namesOnly ? `${lists.studio.length} pazienti` : `${lists.studio.length} pazienti · ${nd} documenti`;
+    const nb = $("#newbtn");
   nb.setAttribute("href", S.tab === "bmc" ? "#/paziente/bmc" : "#/paziente");
-  nb.textContent = S.tab === "bmc" ? "+ Nuovo BMC" : "+ Nuovo";
+  nb.textContent = S.tab === "bmc" ? "+ Nuovo BMC" : "+ Nuovo paziente";
   const ps = lists[S.tab].filter((p) => hasMatch(p, q));
   const otherTab = S.tab === "bmc" ? "studio" : "bmc";
   const other = q ? lists[otherTab].filter((p) => hasMatch(p, q)).length : 0;
@@ -276,8 +282,9 @@ function renderItems(active) {
   $("#items").replaceChildren(...[
     nLoose ? h("a", { class: "banner quiet", href: "#/bmcfiles" }, `📄 ${nLoose} file nella cartella BMC ›`) : null,
     ...ps.map((p) => h("a", { class: "pitem" + (p.path === active ? " active" : ""), href: "#/p/" + encodeURIComponent(p.path) },
-      h("div", { class: "pname" }, p.name),
-      h("div", { class: "pmeta" }, meta(p)))),
+      h("span", { class: "pav" }, p.name.split(" ").filter(Boolean).slice(0, 2).map((w) => w.charAt(0).toUpperCase()).join("")),
+      h("span", { class: "pbody" }, h("span", { class: "pname" }, p.name), h("span", { class: "pmeta" }, meta(p))),
+      h("span", { class: "pgo" }, "›"))),
     ps.length ? null : h("p", { class: "muted pad" }, q ? "Nessun risultato in questo elenco." : S.tab === "bmc" ? "Nessun paziente BMC. Usa “+ Nuovo BMC”." : "Nessun paziente."),
     other ? h("button", { class: "btn small otherhit", onclick: () => { setTab(otherTab); renderItems(); } }, `${other} ${other === 1 ? "risultato" : "risultati"} in ${label[otherTab]} ›`) : null,
   ].filter(Boolean));

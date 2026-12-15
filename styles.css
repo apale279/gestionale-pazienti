@@ -306,3 +306,31 @@ body[data-wide="1"] #detail { padding: 0 0 40px; }
   .pill { max-width: 100%; flex: 1 1 100%; } .pill .pmain { flex: 1; }
   .pgrid .pc.ab > .card > button.btn.small:last-child { position: static; align-self: flex-start; margin-top: 10px; }
 }
+
+/* Elenco pazienti dello Studio: stessa impostazione della scheda (fascia, ricerca grande, riquadri). L'elenco BMC e la barra laterale restano com'erano. */
+.lband { display: contents; } .ltitle, .pav, .pgo { display: none; } .pbody { display: block; } .pbody .pname, .pbody .pmeta { display: block; }
+body[data-view="home"][data-tab="studio"] .cols { grid-template-columns: 1fr; max-width: none; }
+body[data-view="home"][data-tab="studio"] #detail { display: none; }
+body[data-view="home"][data-tab="studio"] #list { position: static; max-height: none; min-height: 0; border-right: 0; background: transparent; padding: 0 0 40px; overflow: visible; }
+body[data-view="home"][data-tab="studio"] .lband { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; padding: 14px 24px 16px; background: var(--card); border-bottom: 1px solid var(--line); margin-bottom: 16px; }
+body[data-view="home"][data-tab="studio"] .ltitle { display: block; }
+body[data-view="home"][data-tab="studio"] .ltitle h1 { margin: 0; font-size: 28px; line-height: 1.1; letter-spacing: -.01em; }
+body[data-view="home"][data-tab="studio"] .searchrow { position: static; flex: 1 1 420px; max-width: 760px; padding: 0; background: transparent; }
+body[data-view="home"][data-tab="studio"] .searchrow input { min-height: 46px; margin: 0; font-size: 17px; border-radius: 12px; }
+body[data-view="home"][data-tab="studio"] .searchrow .btn { min-height: 46px; }
+body[data-view="home"][data-tab="studio"] .tabs { padding: 0; margin-left: auto; }
+body[data-view="home"][data-tab="studio"] .bmclink { min-height: 40px; padding: 0 14px; font-weight: 600; color: var(--accent); background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+body[data-view="home"][data-tab="studio"] .sync { padding: 0 24px 8px; }
+body[data-view="home"][data-tab="studio"] #banner { margin: 0 24px; }
+body[data-view="home"][data-tab="studio"] #banner .banner { margin: 0 0 12px; }
+body[data-view="home"][data-tab="studio"] #items { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; padding: 0 24px; }
+body[data-view="home"][data-tab="studio"] .pitem { display: flex; align-items: center; gap: 14px; padding: 12px 16px; min-height: 0; background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
+body[data-view="home"][data-tab="studio"] .pitem:hover { border-color: var(--accent); background: var(--card); box-shadow: 0 2px 10px rgba(15,108,189,.12); }
+body[data-view="home"][data-tab="studio"] .pav { display: grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 50%; background: #EAF3FB; color: #0B4F8A; font-weight: 700; font-size: 15px; }
+body[data-view="home"][data-tab="studio"] .pbody { flex: 1; min-width: 0; }
+body[data-view="home"][data-tab="studio"] .pname { display: block; font-size: 17px; font-weight: 700; }
+body[data-view="home"][data-tab="studio"] .pmeta { display: block; }
+body[data-view="home"][data-tab="studio"] .pgo { display: block; color: var(--muted); font-size: 22px; }
+body[data-view="home"][data-tab="studio"] #items > p, body[data-view="home"][data-tab="studio"] #items > .otherhit { grid-column: 1 / -1; }
+@media (max-width: 899px) { body[data-view="home"][data-tab="studio"] .lband { padding: 10px 12px; } body[data-view="home"][data-tab="studio"] .ltitle h1 { font-size: 22px; } body[data-view="home"][data-tab="studio"] .tabs { margin-left: 0; } body[data-view="home"][data-tab="studio"] #items, body[data-view="home"][data-tab="studio"] .sync, body[data-view="home"][data-tab="studio"] #banner { padding-left: 12px; padding-right: 12px; margin-left: 0; margin-right: 0; } }
+@media (max-width: 899px) { body[data-view="home"][data-tab="studio"] .searchrow { flex-wrap: wrap; flex: 1 1 100%; max-width: none; } body[data-view="home"][data-tab="studio"] .searchrow input { flex: 1 1 100%; } body[data-view="home"][data-tab="studio"] .searchrow .btn { flex: 1 1 100%; } }
