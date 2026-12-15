@@ -781,16 +781,28 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
   // "Nato il / Nata il", "Nato a / Nata a": l'etichetta segue il sesso
   const etichetta = (k, l) => (k === "nascita" ? etichettaNascita(anag.sesso) : k === "luogoNascita" ? etichettaLuogoNato(anag.sesso) : l);
   // Dati sanitari (solo pazienti dello Studio): caselle come per i dati anagrafici, non spuntate di partenza
-  const sanIncl = {}, sanVal = {};
+  const sanVal = {};
   const sanBox = h("div", { class: "checks" });
   // Elenco su più righe → una riga sola: ogni voce chiude con un punto (senza raddoppiarlo se c'è già)
   const unaRiga = (t) => { const v = t.split("\n").map((r) => r.replace(/^\s*[-•*]\s*/, "").trim()).filter(Boolean);
     return v.length < 2 ? v.join("") : v.map((r) => (/[.!?]$/.test(r) ? r : r.replace(/[;:,]$/, "") + ".")).join(" "); }; // una voce sola resta com'è
-  const syncLines = () => {
-    d.extraLines = [
-      ...ANAG_DOC.filter(([k]) => incl[k] && anag[k]).map(([k, l]) => [etichetta(k, l), k === "nascita" ? itDate(anag[k]) : anag[k]]),
-      ...SANITARI_FIELDS.filter(([k]) => sanIncl[k] && sanVal[k]).map(([k, l]) => [l, sanVal[k]]),
-    ]; upd();
+  const syncLines = () => { d.extraLines = ANAG_DOC.filter(([k]) => incl[k] && anag[k]).map(([k, l]) => [etichetta(k, l), k === "nascita" ? itDate(anag[k]) : anag[k]]); upd(); };
+  // I dati sanitari spuntati finiscono nel testo della visita (in cima), così si possono correggere lì. Togliendo la spunta la riga sparisce, se non è stata modificata.
+  const sanRighe = {};
+  const sanToggle = (k, label, on) => {
+    const righe = ta.value.split("\n");
+    if (on) {
+      const mie = new Set(Object.values(sanRighe)); let i = 0;
+      while (i < righe.length && mie.has(righe[i])) i++; // dopo le righe già importate
+      sanRighe[k] = label + ": " + sanVal[k];
+      righe.splice(i, 0, sanRighe[k]); if (i === 0) righe.splice(1, 0, ""); // riga vuota di separazione dal resto
+    } else {
+      const i = righe.indexOf(sanRighe[k]);
+      if (i < 0) toast("Hai modificato quella riga: toglila a mano dal testo.");
+      else { righe.splice(i, 1); if (!Object.keys(sanRighe).some((x) => x !== k) && righe[i] === "" && i === 0) righe.splice(0, 1); }
+      delete sanRighe[k];
+    }
+    ta.value = d.testo = righe.join("\n"); upd();
   };
   if (!edit) loadMeta(p).then((meta) => { // in modifica restano i dati già salvati nel documento
     anag = meta.anagrafica; d.paziente = patientFullName(p, meta);
@@ -804,8 +816,8 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
   if (!edit && p.group !== "BMC") loadMeta(p).then((meta) => { // in modifica restano i dati già salvati nel documento
     const s = meta.sanitari || {};
     SANITARI_FIELDS.forEach(([k]) => { sanVal[k] = unaRiga(s[k] || ""); });
-    sanBox.replaceChildren(h("div", { class: "muted small full" }, "Dati sanitari da riportare nel documento:"), ...SANITARI_FIELDS.map(([k, l]) =>
-      h("label", { class: "check" + (sanVal[k] ? "" : " muted") }, h("input", { type: "checkbox", checked: false, disabled: !sanVal[k], onchange: (e) => { sanIncl[k] = e.target.checked; syncLines(); } }), " " + l + (sanVal[k] ? "" : " (vuoto)"))));
+    sanBox.replaceChildren(h("div", { class: "muted small full" }, "Dati sanitari da riportare nel testo (poi li puoi modificare):"), ...SANITARI_FIELDS.map(([k, l]) =>
+      h("label", { class: "check" + (sanVal[k] ? "" : " muted") }, h("input", { type: "checkbox", checked: false, disabled: !sanVal[k], onchange: (e) => sanToggle(k, l, e.target.checked) }), " " + l + (sanVal[k] ? "" : " (vuoto)"))));
   });
   const noProfile = !S.st.profile.nome;
   const base = () => (edit ? edit.fileName : docFileName(d)); // in modifica i file mantengono il loro nome e si sovrascrivono (OneDrive conserva le versioni precedenti)
