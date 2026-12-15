@@ -65,7 +65,8 @@ export const todayISO = () => { const d = new Date(), p = (n) => String(n).padSt
 
 export function docFileName(d) {
   const day = (d.data || todayISO()).replace(/-/g, "_");
-  return `${day}_${sanitizeName(d.tipo || "Documento")}_${sanitizeName(d.paziente || "Paziente")}.docx`;
+  const nb = sanitizeName(String(d.nomeBreve || "").replace(/_/g, " ")).slice(0, 40).trim(); // facoltativo: tra il tipo e il paziente
+  return `${day}_${sanitizeName(d.tipo || "Documento")}${nb ? "_" + nb : ""}_${sanitizeName(d.paziente || "Paziente")}.docx`;
 }
 
 export function dataUrlToBytes(url) {

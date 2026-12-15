@@ -788,6 +788,7 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
   if (edit) tipo.value = d.tipo;
   const data = h("input", { type: "date", value: d.data, oninput: (e) => { d.data = e.target.value; upd(); } });
   const tit = h("input", { value: d.titolo || "", placeholder: "Titolo (se vuoto: tipo di documento)", oninput: (e) => { d.titolo = e.target.value; upd(); } });
+  const nb = h("input", { value: d.nomeBreve || "", maxlength: 40, placeholder: "es. nome del farmaco", autocomplete: "off", oninput: (e) => { d.nomeBreve = e.target.value; } });
   const ta = h("textarea", { rows: 14, value: d.testo, oninput: (e) => { d.testo = e.target.value; upd(); } });
   upd();
   // Dati anagrafici del paziente: se inseriti, si possono riportare nel documento
@@ -802,7 +803,8 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
   // Elenco su più righe → una riga sola: ogni voce chiude con un punto (senza raddoppiarlo se c'è già)
   const unaRiga = (t) => { const v = t.split("\n").map((r) => r.replace(/^\s*[-•*]\s*/, "").trim()).filter(Boolean);
     return v.length < 2 ? v.join("") : v.map((r) => (/[.!?]$/.test(r) ? r : r.replace(/[;:,]$/, "") + ".")).join(" "); }; // una voce sola resta com'è
-  const syncLines = () => { d.extraLines = ANAG_DOC.filter(([k]) => incl[k] && anag[k]).map(([k, l]) => [etichetta(k, l), k === "nascita" ? itDate(anag[k]) : anag[k]]); upd(); };
+  let altre = []; // in modifica: righe del documento che non sono dati anagrafici (restano com'erano)
+  const syncLines = () => { d.extraLines = [...ANAG_DOC.filter(([k]) => incl[k] && anag[k]).map(([k, l]) => [etichetta(k, l), k === "nascita" ? itDate(anag[k]) : anag[k]]), ...altre]; upd(); };
   // I dati sanitari spuntati finiscono nel testo della visita (in cima), così si possono correggere lì. Togliendo la spunta la riga sparisce, se non è stata modificata.
   const sanRighe = {};
   const sanToggle = (k, label, on) => {
@@ -820,20 +822,27 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
     }
     ta.value = d.testo = righe.join("\n"); upd();
   };
-  if (!edit) loadMeta(p).then((meta) => { // in modifica restano i dati già salvati nel documento
-    anag = meta.anagrafica; d.paziente = patientFullName(p, meta);
+  loadMeta(p).then((meta) => { // in modifica le caselle partono da ciò che il documento ha già; nome e testo restano quelli salvati
+    anag = meta.anagrafica;
+    if (!edit) d.paziente = patientFullName(p, meta);
     sessoPaz = anag.sesso || "";
-    if (sessoPaz && (d.testo === tpl || !d.testo.trim())) { tpl = modello(d.tipo); d.testo = tpl; ta.value = tpl; } // testo non ancora modificato: lo si adatta
+    if (!edit && sessoPaz && (d.testo === tpl || !d.testo.trim())) { tpl = modello(d.tipo); d.testo = tpl; ta.value = tpl; } // testo non ancora modificato: lo si adatta
+    if (edit) {
+      const gia = new Set((d.extraLines || []).map(([l]) => l));
+      ANAG_DOC.forEach(([k, l]) => { incl[k] = gia.has(etichetta(k, l)); });
+      altre = (d.extraLines || []).filter(([l]) => !ANAG_DOC.some(([k, ll]) => etichetta(k, ll) === l));
+    }
     const avail = ANAG_DOC.filter(([k]) => anag[k]);
     anagBox.replaceChildren(...(avail.length ? [h("div", { class: "muted small full" }, "Dati del paziente da riportare nel documento:"), ...avail.map(([k, l]) =>
       h("label", { class: "check" }, h("input", { type: "checkbox", checked: !!incl[k], onchange: (e) => { incl[k] = e.target.checked; syncLines(); } }), " " + etichetta(k, l)))] : []));
-    syncLines();
+    if (!edit) syncLines(); // in modifica non si tocca nulla finché non cambi una casella
   });
-  if (!edit && p.group !== "BMC") loadMeta(p).then((meta) => { // in modifica restano i dati già salvati nel documento
+  if (p.group !== "BMC") loadMeta(p).then((meta) => {
     const s = meta.sanitari || {};
     SANITARI_FIELDS.forEach(([k]) => { sanVal[k] = unaRiga(s[k] || ""); });
+    if (edit) SANITARI_FIELDS.forEach(([k, l]) => { const r = ta.value.split("\n").find((x) => x.startsWith("*" + l + ":*")); if (r) sanRighe[k] = r; }); // voci già riportate nel testo
     sanBox.replaceChildren(h("div", { class: "muted small full" }, "Dati sanitari da riportare nel testo (poi li puoi modificare):"), ...SANITARI_FIELDS.map(([k, l]) =>
-      h("label", { class: "check" + (sanVal[k] ? "" : " muted") }, h("input", { type: "checkbox", checked: false, disabled: !sanVal[k], onchange: (e) => sanToggle(k, l, e.target.checked) }), " " + l + (sanVal[k] ? "" : " (vuoto)"))));
+      h("label", { class: "check" + (sanVal[k] || sanRighe[k] ? "" : " muted") }, h("input", { type: "checkbox", checked: !!sanRighe[k], disabled: !sanVal[k] && !sanRighe[k], onchange: (e) => sanToggle(k, l, e.target.checked) }), " " + l + (sanVal[k] || sanRighe[k] ? "" : " (vuoto)"))));
   });
   // Pulsanti B / I / S: mettono (o tolgono) i segni attorno al testo selezionato. B = *testo*, I = _testo_, S = __testo__
   const stile = (m) => {
@@ -853,7 +862,7 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
   const noProfile = !S.st.profile.nome;
   const base = () => (edit ? edit.fileName : docFileName(d)); // in modifica i file mantengono il loro nome e si sovrascrivono (OneDrive conserva le versioni precedenti)
   const conflict = edit ? "replace" : "rename";
-  const evSel = edit ? null : eventSelect(p); // in modifica il documento resta collegato all'evento di prima
+  const evSel = eventSelect(p, edit ? edit.fileName : null); // in modifica parte dall'evento a cui il documento è già collegato
   const makeDocx = () => buildDocx(S.st.profile, d, S.st.layout);
   const makePdf = () => buildPdf(S.st.profile, d, S.st.layout);
   const shareBtn = shareButton(makePdf, () => pdfNameOf(base()), "application/pdf", () => JSON.stringify(d));
@@ -862,7 +871,7 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
       h("h2", {}, edit ? "Modifica documento" : "Nuovo documento"), h("p", { class: "muted" }, "Paziente: " + p.name + (edit ? " · " + edit.fileName : "")),
       noProfile ? h("a", { class: "banner", href: "#/layout" }, "⚠︎ Intestazione, firma e timbro non ancora impostati › ") : h("a", { class: "small", href: "#/layout" }, "✎ Modifica layout"),
       h("div", { class: "grid2" }, h("label", {}, "Tipo", tipo), h("label", {}, "Data", data)),
-      h("label", {}, "Titolo", tit), evSel && evSel.box, anagBox, sanBox, fmtBar, h("label", {}, "Testo", ta),
+      h("label", {}, "Titolo", tit), edit ? null : h("label", {}, "Nome breve (facoltativo): compare nel nome del file", nb), evSel && evSel.box, anagBox, sanBox, fmtBar, h("label", {}, "Testo", ta),
       h("div", { class: "btnrow wrap" },
         h("a", { class: "btn", href: "#/p/" + encodeURIComponent(p.path) }, "Annulla"),
         shareBtn,
@@ -1340,19 +1349,24 @@ async function linkToEvent(p, eventId, paths) {
   await saveMeta(p, meta);
 }
 // Casella "Evento" per documenti e allegati: mostra solo gli eventi aperti, e solo se ce ne sono.
-function eventSelect(p) {
+function eventSelect(p, fileName = null) { // con fileName (modifica) parte dall'evento del file, anche se chiuso
   if (p.group === "BMC") return null;
   const sel = h("select", {}, h("option", { value: "" }, "— nessuno —"));
   const box = h("label", { style: "display:none" }, "Collega a un evento", sel);
+  const st = { iniziale: "" };
   loadMeta(p).then((meta) => {
-    const open = meta.eventi.filter((e) => !e.chiuso);
-    if (!open.length) return;
-    sel.append(...open.map((e) => h("option", { value: e.id }, eventLabel(e)))); box.style.display = "";
+    const rel = fileName ? relPath(p, join(p.path, fileName)) : null;
+    const corr = rel ? meta.eventi.find((e) => e.files.includes(rel)) : null;
+    const lista = meta.eventi.filter((e) => !e.chiuso || (corr && e.id === corr.id));
+    if (!lista.length) return;
+    sel.append(...lista.map((e) => h("option", { value: e.id }, eventLabel(e))));
+    if (corr) { sel.value = corr.id; st.iniziale = corr.id; }
+    box.style.display = "";
   });
-  return { box, get value() { return sel.value; } };
+  return { box, get value() { return sel.value; }, get iniziale() { return st.iniziale; } };
 }
 async function linkAfterSave(p, evSel, items) {
-  if (!evSel || !evSel.value) return;
+  if (!evSel || evSel.value === evSel.iniziale) return; // niente da cambiare
   try { await linkToEvent(p, evSel.value, items.filter(Boolean).map((x) => x.path)); }
   catch (e) { toast("Salvato, ma non collegato all'evento: " + e.message, true); }
 }
