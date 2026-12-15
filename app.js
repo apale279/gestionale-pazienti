@@ -341,10 +341,15 @@ function fileRow(f, withMeta = true, p = null) {
   const ed = p && p.group !== "BMC" && /\.docx$/i.test(f.name) // solo pazienti dello Studio
     ? h("a", { class: "btn small appbtn", style: "display:none", title: "Riapri il documento e modificalo", href: "#/modifica/" + encodeURIComponent(p.path) + "/" + encodeURIComponent(f.name) }, "✎ Modifica") : null;
   if (ed) editableNames(p).then((s) => { if (s.has(f.name)) ed.style.display = ""; });
+  // Eventi: etichetta con il nome dell'evento e tasto per collegare il file (solo pazienti dello Studio)
+  const tag = h("span", { class: "fmeta" });
+  const evBtn = p && p.group !== "BMC" ? h("button", { class: "btn small appbtn", title: "Collega a un evento", onclick: () => eventDialog(p, f) }, "🏷") : null;
+  if (evBtn) loadMeta(p).then((meta) => { const ev = meta.eventi.find((e) => e.files.includes(relPath(p, f.path))); if (ev) tag.textContent = "🏷 " + ev.titolo; });
   return h("li", { class: "frow" },
     h("button", { class: "file", onclick: () => openFile(f) },
       h("span", { class: "ficon" }, icon(f.name)),
-      h("span", { class: "fbody" }, h("span", { class: "fname" }, f.name), withMeta ? h("span", { class: "fmeta" }, [f.date ? itDate(f.date) : "", fmtSize(f.size)].filter(Boolean).join(" · ")) : null)),
+      h("span", { class: "fbody" }, h("span", { class: "fname" }, f.name), withMeta ? h("span", { class: "fmeta" }, [f.date ? itDate(f.date) : "", fmtSize(f.size)].filter(Boolean).join(" · ")) : null, tag)),
+    evBtn,
     ed,
     ap ? h("a", { class: "btn small appbtn", href: ap.href, title: "Apri nell'app " + ap.label + " (sperimentale)" }, ap.label) : null,
     h("button", { class: "btn small appbtn", title: "Condividi", onclick: () => shareExisting(f) }, "📤"));
@@ -384,7 +389,7 @@ function viewPatient(key) {
         h("button", { class: "btn", onclick: () => scanFlow(p) }, "📷 Scatta foto"),
         matchMedia("(pointer: coarse)").matches ? null : h("button", { class: "btn", onclick: () => qrFlow(p) }, "📲 Foto dal telefono"),
       )),
-    cardAnagrafica(p), p.group === "BMC" ? null : cardSanitari(p), cardNote(p), // i pazienti BMC non si toccano: niente dati sanitari
+    cardAnagrafica(p), p.group === "BMC" ? null : cardSanitari(p), p.group === "BMC" ? null : cardEventi(p), cardNote(p), // i pazienti BMC non si toccano: niente dati sanitari
     S.sc.namesOnly ? h("div", { class: "card" }, h("h4", {}, "Documenti"), h("div", { class: "spinner" })) :
     p.loadError ? h("div", { class: "card" }, h("p", {}, "⚠︎ Non sono riuscito a leggere i documenti di questo paziente. Premi ⟳ in alto per riprovare.")) :
     p.files.length ? keys.map((k) => h("div", { class: "card" },
@@ -444,8 +449,9 @@ function attachFlow(p, files) {
   const upd = () => listEl.replaceChildren(...files.map((f) => h("li", { class: "plain" }, icon(f.name) + " " + target(f), h("span", { class: "muted small" }, " · " + fmtSize(f.size)))));
   upd();
   const cb = h("input", { type: "checkbox", checked: true, onchange: (e) => { rename = e.target.checked; upd(); } });
+  const evSel = eventSelect(p);
   const close = modal(`Allega a ${p.name}`,
-    h("div", {}, listEl, h("label", { class: "check" }, cb, " Aggiungi la data davanti al nome (AAAA_MM_GG_…)")),
+    h("div", {}, listEl, h("label", { class: "check" }, cb, " Aggiungi la data davanti al nome (AAAA_MM_GG_…)"), evSel && evSel.box),
     [h("button", { class: "btn", onclick: () => close() }, "Annulla"),
      h("button", { class: "btn primary", onclick: async () => {
         close();
@@ -459,6 +465,7 @@ function attachFlow(p, files) {
           }
           toast("File salvati nella cartella del paziente");
         } catch (e) { toast("Errore nel caricamento: " + e.message, true); }
+        await linkAfterSave(p, evSel, ups);
         done(); addLocalFiles(p, ups); saveCache(); if (route().name === "p") render(); refresh(true, true);
       } }, "Allega")]);
 }
@@ -497,10 +504,11 @@ function scanFlow(p) {
     } });
     document.body.append(inp); inp.click();
   };
+  const evSel = eventSelect(p);
   const radio = (v, t, d) => h("label", { class: "check" }, h("input", { type: "radio", name: "scanmode", value: v, checked: v === mode, onchange: () => (mode = v) }), " " + t, h("span", { class: "muted small" }, " " + d));
   const body = h("div", {},
     h("div", { class: "scanmode" }, radio("pdf", "Un PDF unico", "(una pagina per foto)"), radio("foto", "Foto separate", "(un file per foto)")),
-    h("div", { class: "btnrow" }, h("button", { class: "btn", onclick: scatta }, "📷 Scatta una pagina")), info, thumbs);
+    h("div", { class: "btnrow" }, h("button", { class: "btn", onclick: scatta }, "📷 Scatta una pagina")), info, thumbs, evSel && evSel.box);
   upd();
   const close = modal(`Foto per ${p.name}`, body, [h("button", { class: "btn", onclick: () => close() }, "Annulla"), save]);
   save.onclick = async () => {
@@ -521,6 +529,7 @@ function scanFlow(p) {
       }
       toast(mode === "pdf" ? "PDF salvato nella cartella del paziente" : "Foto salvate nella cartella del paziente");
     } catch (e) { toast("Errore nel salvataggio: " + e.message, true); }
+    await linkAfterSave(p, evSel, ups);
     done(); if (ups.length) { addLocalFiles(p, ups); saveCache(); if (route().name === "p") render(); refresh(true, true); }
   };
 }
@@ -660,6 +669,7 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
   const noProfile = !S.st.profile.nome;
   const base = () => (edit ? edit.fileName : docFileName(d)); // in modifica i file mantengono il loro nome e si sovrascrivono (OneDrive conserva le versioni precedenti)
   const conflict = edit ? "replace" : "rename";
+  const evSel = edit ? null : eventSelect(p); // in modifica il documento resta collegato all'evento di prima
   const makeDocx = () => buildDocx(S.st.profile, d, S.st.layout);
   const makePdf = () => buildPdf(S.st.profile, d, S.st.layout);
   const shareBtn = shareButton(makePdf, () => pdfNameOf(base()), "application/pdf", () => JSON.stringify(d));
@@ -668,7 +678,7 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
       h("h2", {}, edit ? "Modifica documento" : "Nuovo documento"), h("p", { class: "muted" }, "Paziente: " + p.name + (edit ? " · " + edit.fileName : "")),
       noProfile ? h("a", { class: "banner", href: "#/layout" }, "⚠︎ Intestazione, firma e timbro non ancora impostati › ") : h("a", { class: "small", href: "#/layout" }, "✎ Modifica layout"),
       h("div", { class: "grid2" }, h("label", {}, "Tipo", tipo), h("label", {}, "Data", data)),
-      h("label", {}, "Titolo", tit), anagBox, h("label", {}, "Testo", ta),
+      h("label", {}, "Titolo", tit), evSel && evSel.box, anagBox, h("label", {}, "Testo", ta),
       h("div", { class: "btnrow wrap" },
         h("a", { class: "btn", href: "#/p/" + encodeURIComponent(p.path) }, "Annulla"),
         shareBtn,
@@ -681,6 +691,7 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
           try { [up, upPdf] = await Promise.all([S.drive.upload(p.path, base(), r[0], conflict), S.drive.upload(p.path, pdfNameOf(base()), r[1], conflict)]); }
           catch (e) { done(); return toast("Errore nel salvataggio" + (e.status === 423 ? ": il file è aperto in Word, chiudilo e riprova" : ": " + e.message), true); }
           await saveEditData(p, (up && up.name) || base(), "doc", d); // dati per poterlo riaprire e modificare
+          await linkAfterSave(p, evSel, [up, upPdf]);
           done(); afterSave(p, [up, upPdf]);
           savedDialog(p, { pdf: r[1], pdfName: pdfNameOf((up && up.name) || base()), docxName: (up && up.name) || base(), docxUrl: up && up.webUrl });
         } }, edit ? "Salva modifiche (Word + PDF)" : "Salva su OneDrive (Word + PDF)"))),
@@ -974,10 +985,10 @@ const bmcPath = () => join(CONFIG.rootPath, CONFIG.appFolder, "bmc.json");
 function loadMeta(p) {
   if (!S.meta[p.path]) {
     S.meta[p.path] = (async () => {
-      const meta = { id: "", anagrafica: {}, sanitari: {}, readError: "" };
+      const meta = { id: "", anagrafica: {}, sanitari: {}, eventi: [], readError: "" };
       try {
         const m = await S.drive.readJson(metaPath(p));
-        if (m) { meta.id = m.id || ""; meta.anagrafica = { ...(m.anagrafica || {}) }; meta.sanitari = { ...(m.sanitari || {}) }; }
+        if (m) { meta.id = m.id || ""; meta.anagrafica = { ...(m.anagrafica || {}) }; meta.sanitari = { ...(m.sanitari || {}) }; meta.eventi = (m.eventi || []).map((e) => ({ ...e, files: [...(e.files || [])] })); }
       } catch (e) { console.warn("anagrafica", e); meta.readError = e.message; delete S.meta[p.path]; }
       return meta;
     })();
@@ -990,6 +1001,7 @@ async function saveMeta(p, meta) {
   if (!meta.id) meta.id = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
   const out = { id: meta.id, anagrafica: meta.anagrafica };
   if (meta.sanitari && Object.keys(meta.sanitari).length) out.sanitari = meta.sanitari; // senza dati sanitari il file resta identico a prima (pazienti BMC compresi)
+  if (meta.eventi && meta.eventi.length) out.eventi = meta.eventi; // idem per gli eventi
   await S.drive.writeJson(metaPath(p), out);
 }
 // Dati sanitari: stessa scheda nascosta ".paziente.json" dell'anagrafica.
@@ -1109,6 +1121,92 @@ function cardSanitari(p) {
           try { meta.sanitari = s; await saveMeta(p, meta); toast("Dati salvati"); } catch (e) { toast("Errore: " + e.message, true); }
           done(); show(meta);
         } }, "Salva")));
+  };
+  loadMeta(p).then(show);
+  return box;
+}
+
+// ---------- eventi (es. "Febbre"): raggruppano i file collegati. Solo pazienti dello Studio. ----------
+// Dati in ".paziente.json" (chiave "eventi"): [{ id, titolo, data, chiuso, files: [percorso relativo alla cartella del paziente] }]
+function relPath(p, path) { return path.startsWith(p.path + "/") ? path.slice(p.path.length + 1) : path; }
+const newId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
+const eventLabel = (e) => e.titolo + " · " + itDate(e.data);
+// Collega file (percorsi completi) a un evento; un file sta in un solo evento.
+async function linkToEvent(p, eventId, paths) {
+  const meta = await loadMeta(p);
+  const rels = paths.filter(Boolean).map((x) => relPath(p, x));
+  for (const e of meta.eventi) e.files = e.files.filter((f) => !rels.includes(f));
+  const ev = eventId && meta.eventi.find((e) => e.id === eventId);
+  if (ev) ev.files = [...new Set([...ev.files, ...rels])];
+  await saveMeta(p, meta);
+}
+// Casella "Evento" per documenti e allegati: mostra solo gli eventi aperti, e solo se ce ne sono.
+function eventSelect(p) {
+  if (p.group === "BMC") return null;
+  const sel = h("select", {}, h("option", { value: "" }, "— nessuno —"));
+  const box = h("label", { style: "display:none" }, "Collega a un evento", sel);
+  loadMeta(p).then((meta) => {
+    const open = meta.eventi.filter((e) => !e.chiuso);
+    if (!open.length) return;
+    sel.append(...open.map((e) => h("option", { value: e.id }, eventLabel(e)))); box.style.display = "";
+  });
+  return { box, get value() { return sel.value; } };
+}
+async function linkAfterSave(p, evSel, items) {
+  if (!evSel || !evSel.value) return;
+  try { await linkToEvent(p, evSel.value, items.filter(Boolean).map((x) => x.path)); }
+  catch (e) { toast("Salvato, ma non collegato all'evento: " + e.message, true); }
+}
+// Collega (o scollega) un file già presente a un evento.
+async function eventDialog(p, f) {
+  const meta = await loadMeta(p), rel = relPath(p, f.path);
+  if (!meta.eventi.length) return toast("Crea prima un evento nel riquadro “Eventi” della scheda.");
+  let cur = (meta.eventi.find((e) => e.files.includes(rel)) || {}).id || "";
+  const opt = (v, t) => h("label", { class: "check" }, h("input", { type: "radio", name: "evsel", checked: v === cur, onchange: () => (cur = v) }), " " + t);
+  const close = modal("Collega a un evento", h("div", {}, h("p", { class: "muted small" }, f.name), opt("", "Nessun evento"), ...meta.eventi.map((e) => opt(e.id, eventLabel(e) + (e.chiuso ? " (chiuso)" : "")))),
+    [h("button", { class: "btn", onclick: () => close() }, "Annulla"),
+     h("button", { class: "btn primary", onclick: async () => {
+       close();
+       try { await linkToEvent(p, cur, [f.path]); toast("Fatto"); } catch (e) { toast("Errore: " + e.message, true); }
+       if (route().name === "p") render();
+     } }, "Salva")]);
+}
+function cardEventi(p) {
+  const box = h("div", { class: "card" }, h("h4", {}, "Eventi"), h("div", { class: "spinner" }));
+  const aperti = new Set(); // eventi con l'elenco file aperto
+  const save = async (meta, ok) => { try { await saveMeta(p, meta); if (ok) toast(ok); } catch (e) { toast("Errore: " + e.message, true); } show(meta); };
+  const show = (meta) => {
+    const byRel = new Map(p.files.map((f) => [relPath(p, f.path), f]));
+    const ordered = [...meta.eventi].sort((a, b) => (a.chiuso - b.chiuso) || (b.data || "").localeCompare(a.data || ""));
+    const row = (e) => {
+      const open = aperti.has(e.id);
+      return h("li", { class: "plain evrow" },
+        h("div", { class: "btnrow wrap" },
+          h("button", { class: "file", onclick: () => { open ? aperti.delete(e.id) : aperti.add(e.id); show(meta); } },
+            h("span", { class: "fbody" }, h("span", { class: "fname" }, (open ? "▾ " : "▸ ") + e.titolo), h("span", { class: "fmeta" }, `${itDate(e.data)} · ${e.chiuso ? "chiuso" : "aperto"} · ${e.files.length} file`))),
+          h("button", { class: "btn small", onclick: () => { e.chiuso = !e.chiuso; save(meta); } }, e.chiuso ? "Riapri" : "Chiudi"),
+          h("button", { class: "btn small", onclick: () => {
+            const close = modal("Elimina evento", h("p", {}, `Elimino l'evento “${e.titolo}”? I file collegati restano nella cartella del paziente: si scollegano soltanto.`),
+              [h("button", { class: "btn", onclick: () => close() }, "Annulla"),
+               h("button", { class: "btn primary", onclick: () => { close(); meta.eventi = meta.eventi.filter((x) => x !== e); save(meta, "Evento eliminato"); } }, "Elimina")]);
+          } }, "Elimina")),
+        open ? (e.files.length ? h("ul", { class: "files" }, e.files.map((r) => { const f = byRel.get(r);
+          return f ? fileRow(f, true, p) : h("li", { class: "plain muted small" }, r + " (file non trovato: spostato o rinominato?)"); })) : h("p", { class: "muted small" }, "Nessun file collegato. Usa 🏷 accanto a un documento, oppure scegli l'evento quando crei o allegi un file.")) : null);
+    };
+    box.replaceChildren(h("h4", {}, "Eventi"),
+      ordered.length ? h("ul", { class: "files" }, ordered.map(row)) : h("p", { class: "muted small" }, "Nessun evento. Un evento (es. “Febbre”) raggruppa i documenti di un episodio acuto."),
+      h("button", { class: "btn small", onclick: () => nuovo(meta) }, "+ Nuovo evento"));
+  };
+  const nuovo = (meta) => {
+    const ev = { id: newId(), titolo: "", data: todayISO(), chiuso: false, files: [] };
+    const tit = h("input", { placeholder: "Es. Febbre", autocomplete: "off", oninput: (e) => { ev.titolo = e.target.value; } });
+    const data = h("input", { type: "date", value: ev.data, oninput: (e) => { ev.data = e.target.value; } });
+    box.replaceChildren(h("h4", {}, "Eventi"),
+      h("div", { class: "grid2" }, h("label", {}, "Evento", tit), h("label", {}, "Data", data)),
+      h("div", { class: "btnrow" },
+        h("button", { class: "btn", onclick: () => show(meta) }, "Annulla"),
+        h("button", { class: "btn primary", onclick: () => { if (!ev.titolo.trim()) return toast("Scrivi il nome dell'evento", true); ev.titolo = ev.titolo.trim(); meta.eventi.push(ev); aperti.add(ev.id); save(meta, "Evento creato"); } }, "Crea")));
+    tit.focus();
   };
   loadMeta(p).then(show);
   return box;
