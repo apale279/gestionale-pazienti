@@ -350,18 +350,25 @@ async function leggiPartiZip(buf, nomeParte) {
   throw new Error("contenuto del Word non trovato");
 }
 const deXml = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
-function paragrafiDocx(xml, marca = false) { // testo di ogni paragrafo del corpo (le tabelle di logo e timbro sono escluse); con marca=true il grassetto torna tra asterischi
+function paragrafiDocx(xml, marca = false) { // testo di ogni paragrafo del corpo (le tabelle di logo e timbro sono escluse); con marca=true grassetto, corsivo e sottolineato tornano tra segni
   const corpo = xml.replace(/<w:tbl>[\s\S]*?<\/w:tbl>/g, "");
   return [...corpo.matchAll(/<w:p[ >][\s\S]*?<\/w:p>|<w:p\/>/g)].map((m) => {
-    let out = "", aperto = false;
+    const parti = [];
     for (const r of m[0].matchAll(/<w:r[ >][\s\S]*?<\/w:r>/g)) {
       const t = [...r[0].matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:tab\/>/g)].map((x) => (x[1] === undefined ? "\t" : x[1])).join("");
       if (!t) continue;
-      const g = marca && /<w:b\/>|<w:b w:val="(?:1|true|on)"\/>/.test((r[0].match(/<w:rPr>[\s\S]*?<\/w:rPr>/) || [""])[0]);
-      if (g !== aperto) { out += "*"; aperto = g; }
-      out += t;
+      const pr = marca ? (r[0].match(/<w:rPr>[\s\S]*?<\/w:rPr>/) || [""])[0] : "";
+      const f = { b: /<w:b\/>|<w:b w:val="(?:1|true|on)"\/>/.test(pr), i: /<w:i\/>|<w:i w:val="(?:1|true|on)"\/>/.test(pr), u: /<w:u [^>]*w:val="(?!none)/.test(pr) };
+      const ult = parti[parti.length - 1];
+      if (ult && ult.b === f.b && ult.i === f.i && ult.u === f.u) ult.t += t; else parti.push({ t, ...f }); // pezzi vicini con lo stesso stile si uniscono
     }
-    return deXml(out + (aperto ? "*" : ""));
+    const segna = (x) => { // i segni vanno attorno al testo, non agli spazi ai bordi
+      const [, a, c, z] = /^(\s*)([\s\S]*?)(\s*)$/.exec(x.t);
+      if (!c) return x.t;
+      let r = c; if (x.u) r = "__" + r + "__"; if (x.i) r = "_" + r + "_"; if (x.b) r = "*" + r + "*";
+      return a + r + z;
+    };
+    return deXml(parti.map(segna).join(""));
   });
 }
 function datiDaParagrafi(par, fileName, parB = par) {
@@ -828,6 +835,21 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
     sanBox.replaceChildren(h("div", { class: "muted small full" }, "Dati sanitari da riportare nel testo (poi li puoi modificare):"), ...SANITARI_FIELDS.map(([k, l]) =>
       h("label", { class: "check" + (sanVal[k] ? "" : " muted") }, h("input", { type: "checkbox", checked: false, disabled: !sanVal[k], onchange: (e) => sanToggle(k, l, e.target.checked) }), " " + l + (sanVal[k] ? "" : " (vuoto)"))));
   });
+  // Pulsanti B / I / S: mettono (o tolgono) i segni attorno al testo selezionato. B = *testo*, I = _testo_, S = __testo__
+  const stile = (m) => {
+    const v = ta.value; let a = ta.selectionStart, b = ta.selectionEnd;
+    while (a < b && /\s/.test(v[a])) a++; while (b > a && /\s/.test(v[b - 1])) b--; // gli spazi ai bordi restano fuori
+    const gia = a >= m.length && v.slice(a - m.length, a) === m && v.slice(b, b + m.length) === m;
+    if (gia) { ta.value = v.slice(0, a - m.length) + v.slice(a, b) + v.slice(b + m.length); ta.setSelectionRange(a - m.length, b - m.length); }
+    else { ta.value = v.slice(0, a) + m + v.slice(a, b) + m + v.slice(b); ta.setSelectionRange(a + m.length, b + m.length); } // senza selezione: cursore in mezzo ai segni
+    d.testo = ta.value; ta.focus(); upd();
+  };
+  const fmtBar = h("div", { class: "fmtbar" },
+    h("button", { type: "button", class: "ibtn fmt", title: "Grassetto (Ctrl+B): *testo*", "aria-label": "Grassetto", onmousedown: (e) => e.preventDefault(), onclick: () => stile("*") }, h("b", {}, "B")),
+    h("button", { type: "button", class: "ibtn fmt", title: "Corsivo (Ctrl+I): _testo_", "aria-label": "Corsivo", onmousedown: (e) => e.preventDefault(), onclick: () => stile("_") }, h("i", {}, "I")),
+    h("button", { type: "button", class: "ibtn fmt", title: "Sottolineato (Ctrl+U): __testo__", "aria-label": "Sottolineato", onmousedown: (e) => e.preventDefault(), onclick: () => stile("__") }, h("u", {}, "S")),
+    h("span", { class: "muted small" }, "Seleziona il testo e premi il pulsante"));
+  ta.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) { const m = { b: "*", i: "_", u: "__" }[e.key.toLowerCase()]; if (m) { e.preventDefault(); stile(m); } } });
   const noProfile = !S.st.profile.nome;
   const base = () => (edit ? edit.fileName : docFileName(d)); // in modifica i file mantengono il loro nome e si sovrascrivono (OneDrive conserva le versioni precedenti)
   const conflict = edit ? "replace" : "rename";
@@ -840,7 +862,7 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
       h("h2", {}, edit ? "Modifica documento" : "Nuovo documento"), h("p", { class: "muted" }, "Paziente: " + p.name + (edit ? " · " + edit.fileName : "")),
       noProfile ? h("a", { class: "banner", href: "#/layout" }, "⚠︎ Intestazione, firma e timbro non ancora impostati › ") : h("a", { class: "small", href: "#/layout" }, "✎ Modifica layout"),
       h("div", { class: "grid2" }, h("label", {}, "Tipo", tipo), h("label", {}, "Data", data)),
-      h("label", {}, "Titolo", tit), evSel && evSel.box, anagBox, sanBox, h("label", {}, "Testo", ta),
+      h("label", {}, "Titolo", tit), evSel && evSel.box, anagBox, sanBox, fmtBar, h("label", {}, "Testo", ta),
       h("div", { class: "btnrow wrap" },
         h("a", { class: "btn", href: "#/p/" + encodeURIComponent(p.path) }, "Annulla"),
         shareBtn,
