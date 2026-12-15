@@ -783,7 +783,9 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
   // Dati sanitari (solo pazienti dello Studio): caselle come per i dati anagrafici, non spuntate di partenza
   const sanIncl = {}, sanVal = {};
   const sanBox = h("div", { class: "checks" });
-  const unaRiga = (t) => t.split("\n").map((r) => r.replace(/^\s*[-•*]\s*/, "").trim()).filter(Boolean).join("; ");
+  // Elenco su più righe → una riga sola: ogni voce chiude con un punto (senza raddoppiarlo se c'è già)
+  const unaRiga = (t) => { const v = t.split("\n").map((r) => r.replace(/^\s*[-•*]\s*/, "").trim()).filter(Boolean);
+    return v.length < 2 ? v.join("") : v.map((r) => (/[.!?]$/.test(r) ? r : r.replace(/[;:,]$/, "") + ".")).join(" "); }; // una voce sola resta com'è
   const syncLines = () => {
     d.extraLines = [
       ...ANAG_DOC.filter(([k]) => incl[k] && anag[k]).map(([k, l]) => [etichetta(k, l), k === "nascita" ? itDate(anag[k]) : anag[k]]),
