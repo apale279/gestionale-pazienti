@@ -67,6 +67,8 @@ export function corpoDoc(d) {
   const righe = f.map((x, i) => `${i + 1}. *${x.nome}*` + ([x.forma && x.forma.toLowerCase(), x.dose].filter(Boolean).length ? " " + [x.forma && x.forma.toLowerCase(), x.dose].filter(Boolean).join(" ") : "") + (x.conf ? ` – ${x.conf}` : "") + (x.pos ? ` – ${x.pos}` : ""));
   return ["*Si prescrive:*", ...righe].join("\n") + ((d.testo || "").trim() ? "\n\n" + d.testo : "");
 }
+// Firma del paziente sui consensi: ancora da firmare = righe da compilare a penna; firmato = immagine della firma con data e ora.
+export const firmaPazRiga = (d) => d.firmaPaz ? `Firma del paziente, apposta il ${itDate((d.firmatoIl || "").slice(0, 10))}${d.firmatoIl && d.firmatoIl.length > 10 ? " alle " + d.firmatoIl.slice(11, 16) : ""}:` : "Luogo e data ....................................   Firma del paziente ........................................................";
 export const itDate =(iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ""); return m ? `${m[3]}/${m[2]}/${m[1]}` : iso || ""; };
 export const todayISO = () => { const d = new Date(), p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 
@@ -152,6 +154,10 @@ export async function buildDocx(profile, d, layout) {
     body.push(new D.Paragraph({ spacing: { after: 60 }, alignment: L.justify ? D.AlignmentType.JUSTIFIED : D.AlignmentType.LEFT, children: grassetto(t).map((s) => new D.TextRun({ text: s.text, bold: s.bold, italics: s.italics, underline: s.underline ? {} : undefined })) }));
   }
 
+  if (d.consenso) {
+    body.push(new D.Paragraph({ spacing: { before: 300, after: 80 }, keepNext: true, children: [new D.TextRun({ text: firmaPazRiga(d) })] }));
+    if (d.firmaPaz) body.push(new D.Paragraph({ spacing: { after: 120 }, children: [await imageRun(d.firmaPaz, 200, 80)] }));
+  }
   // --- in fondo: nome del medico, poi luogo e data, poi firma e timbro ---
   if (p.nome) body.push(new D.Paragraph({ spacing: { before: 400, after: 60 }, alignment: AL[L.sigAlign], children: [new D.TextRun({ text: p.nome })] }));
   body.push(new D.Paragraph({ spacing: { before: p.nome ? 0 : 400, after: 120 }, alignment: AL[L.sigAlign], children: [new D.TextRun({ text: [p.luogo, itDate(d.data)].filter(Boolean).join(", ") })] }));
@@ -205,6 +211,7 @@ export function previewHtml(profile, d, esc, layout) {
     <h3 style="text-align:${L.titleAlign};font-size:${px(L.bodySize + 3)}">${esc((d.titolo || d.tipo || "").toUpperCase())}</h3>
     <p style="margin:0 0 10px"><b>Paziente:</b> ${esc(d.paziente || "")}${(d.extraLines || []).map(([l, v]) => `<br><b>${esc(l)}:</b> ${esc(v)}`).join("")}<br><b>Data:</b> ${esc(itDate(d.data))}</p>
     <div style="text-align:${L.justify ? "justify" : "left"}">${body}</div>
+    ${d.consenso ? `<p style="margin:14px 0 4px">${esc(firmaPazRiga(d))}</p>${d.firmaPaz ? `<img src="${d.firmaPaz}" style="max-width:200px;max-height:80px">` : ""}` : ""}
     ${p.nome ? `<p style="text-align:${L.sigAlign};margin:18px 0 0">${esc(p.nome)}</p>` : ""}
     <p style="text-align:${L.sigAlign};margin:${p.nome ? "3px" : "18px"} 0 0">${esc([p.luogo, itDate(d.data)].filter(Boolean).join(", "))}</p>
     ${sigRow}

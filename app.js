@@ -6,9 +6,10 @@ import { initAuth, login, logout, getClientId, saveClientId } from "./auth.js";
 import { GraphDrive, DemoDrive } from "./drive.js";
 import { scan, buildPlan, applyPlan, sanitizeName, extOf, stripExt, fileDate } from "./indexer.js";
 import { buildPdf, buildBmcPdf, buildPhotosPdf } from "./pdfgen.js";
+import { CONSENSI, consensoDef, contesto, partiRiga, testoConsenso, mancano } from "./consensi.js";
 import { apriFirma, normalizzaFirma, nuovaChiave, nuovoToken, decifraFirma } from "./firma.js";
 import { DEFAULT_BMC, EMPTY_BMC_DOC, buildBmcDocx, bmcFileName, bmcHtml, printHtml, firmaPaziente } from "./bmcdoc.js";
-import { buildDocx, docFileName, previewHtml, itDate, todayISO, EMPTY_PROFILE, DEFAULT_LAYOUT, FONTS, mergeLayout } from "./docgen.js";
+import { buildDocx, grassetto, docFileName, previewHtml, itDate, todayISO, EMPTY_PROFILE, DEFAULT_LAYOUT, FONTS, mergeLayout } from "./docgen.js";
 
 // Cartella scelta su questo dispositivo (se l'app non trovava quella predefinita)
 try {
@@ -206,7 +207,7 @@ function render() {
   renderList();
   const d = $("#detail");
   d.replaceChildren();
-  const needs = { nuovo: ["st"], layout: ["st"], bmc: ["st", "bmc"], modifica: ["st", "bmc"], impostazioni: ["st", "bmc"] }[r.name];
+  const needs = { nuovo: ["st"], consenso: ["st"], layout: ["st"], bmc: ["st", "bmc"], modifica: ["st", "bmc"], impostazioni: ["st", "bmc"] }[r.name];
   if (needs && !(S.stDone && (!needs.includes("bmc") || S.bmcDone))) {
     d.append(h("div", { class: "card" }, h("div", { class: "spinner" })));
     Promise.all([S.stP, S.bmcP]).then(() => render());
@@ -219,6 +220,7 @@ function render() {
     if (ap) { history.replaceState(null, "", "#/p/" + encodeURIComponent(r.arg)); setTimeout(() => scanFlow(ap), 50); }
   }
   else if (r.name === "nuovo") d.append(viewNewDoc(r.arg));
+  else if (r.name === "consenso") d.append(viewConsenso(r.arg, r.extra));
   else if (r.name === "riordina") d.append(viewReorder());
   else if (r.name === "impostazioni") d.append(viewSettings());
   else if (r.name === "layout") d.append(viewLayout());
@@ -529,7 +531,7 @@ function viewPatient(key) {
         h("button", { class: "btn", onclick: () => scanFlow(p) }, "📷 Scatta foto"),
         matchMedia("(pointer: coarse)").matches ? null : h("button", { class: "btn", onclick: () => qrFlow(p) }, "📲 Foto dal telefono"),
       )),
-    cardAnagrafica(p), p.group === "BMC" ? null : cardSanitari(p), p.group === "BMC" ? null : cardFarmaci(p), p.group === "BMC" ? null : cardEventi(p), cardNote(p), // i pazienti BMC non si toccano: niente dati sanitari
+    cardAnagrafica(p), p.group === "BMC" ? null : cardSanitari(p), p.group === "BMC" ? null : cardFarmaci(p), p.group === "BMC" ? null : cardConsensi(p), p.group === "BMC" ? null : cardEventi(p), cardNote(p), // i pazienti BMC non si toccano: niente dati sanitari
     S.sc.namesOnly ? h("div", { class: "card" }, h("h4", {}, "Documenti"), h("div", { class: "spinner" })) :
     p.loadError ? h("div", { class: "card" }, h("p", {}, "⚠︎ Non sono riuscito a leggere i documenti di questo paziente. Premi ⟳ in alto per riprovare.")) :
     p.files.length ? keys.map((k) => h("div", { class: "card" },
@@ -756,7 +758,8 @@ function viewNewPatient(isBmc) {
         } catch (e) { toast("Paziente creato, ma l'anagrafica non è stata salvata: " + e.message, true); }
         done();
         if (existed) toast("La cartella esisteva già su OneDrive: l'ho aperta");
-        addLocalPatient(isBmc, name, path); saveCache();
+        const nuovoP = addLocalPatient(isBmc, name, path); saveCache();
+        if (!isBmc) creaConsensi(nuovoP, null, true).then((n) => { if (n) { saveCache(); refresh(true, true); } }).catch((e) => toast("Paziente creato, ma i consensi no: " + e.message, true));
         location.hash = "#/p/" + encodeURIComponent(path);
         refresh(true, true);      } }, "Crea paziente")));
 }
@@ -1063,6 +1066,15 @@ function viewSettings() {
       h("p", { class: "muted" }, "Intestazione, firma, timbro e aspetto dei documenti si modificano nell'editor di layout."),
       h("a", { class: "btn primary", href: "#/layout" }, "✎ Layout referti")),
     cardBmcSettings(),
+    h("div", { class: "card" }, h("h4", {}, "Consensi per tutti i pazienti"),
+      h("p", { class: "muted small" }, "Crea, in ogni cartella dei pazienti dello Studio (BMC esclusi), i 4 consensi non firmati che ancora mancano: cure, privacy, telemedicina, HIV. Quelli già presenti non si toccano."),
+      h("button", { class: "btn small", onclick: async () => {
+        const lista = (S.sc.patients || []).filter((x) => x.group !== "BMC");
+        if (!confirm(`Creare i consensi mancanti per ${lista.length} pazienti? Può richiedere qualche minuto.`)) return;
+        const done = busy("Creo i consensi…"); let n = 0, err = 0;
+        for (const x of lista) { try { n += await creaConsensi(x, done, true); } catch (e) { err++; console.warn(x.name, e); } }
+        done(); saveCache(); refresh(true, true); toast(`Creati ${n} consensi` + (err ? `; ${err} pazienti con errore (riprova)` : ""), !!err);
+      } }, "Crea i consensi mancanti")),
     h("div", { class: "card" }, h("h4", {}, "Cartella OneDrive"),
       h("p", { class: "muted small" }, `Pazienti: ${CONFIG.rootPath} · BMC: ${CONFIG.bmcPath}`),
       h("div", { class: "btnrow wrap" },
@@ -1201,10 +1213,10 @@ const bmcPath = () => join(CONFIG.rootPath, CONFIG.appFolder, "bmc.json");
 function loadMeta(p) {
   if (!S.meta[p.path]) {
     S.meta[p.path] = (async () => {
-      const meta = { id: "", anagrafica: {}, sanitari: {}, eventi: [], prescrizioni: [], readError: "" };
+      const meta = { id: "", anagrafica: {}, sanitari: {}, eventi: [], prescrizioni: [], consensi: [], readError: "" };
       try {
         const m = await S.drive.readJson(metaPath(p));
-        if (m) { meta.id = m.id || ""; meta.anagrafica = { ...(m.anagrafica || {}) }; meta.sanitari = { ...(m.sanitari || {}) }; meta.eventi = (m.eventi || []).map((e) => ({ ...e, files: [...(e.files || [])] })); meta.prescrizioni = (m.prescrizioni || []).map((x) => ({ ...x })); }
+        if (m) { meta.id = m.id || ""; meta.anagrafica = { ...(m.anagrafica || {}) }; meta.sanitari = { ...(m.sanitari || {}) }; meta.eventi = (m.eventi || []).map((e) => ({ ...e, files: [...(e.files || [])] })); meta.prescrizioni = (m.prescrizioni || []).map((x) => ({ ...x })); meta.consensi = (m.consensi || []).map((x) => ({ ...x })); }
       } catch (e) { console.warn("anagrafica", e); meta.readError = e.message; delete S.meta[p.path]; }
       return meta;
     })();
@@ -1219,6 +1231,7 @@ async function saveMeta(p, meta) {
   if (meta.sanitari && Object.keys(meta.sanitari).length) out.sanitari = meta.sanitari; // senza dati sanitari il file resta identico a prima (pazienti BMC compresi)
   if (meta.eventi && meta.eventi.length) out.eventi = meta.eventi; // idem per gli eventi
   if (meta.prescrizioni && meta.prescrizioni.length) out.prescrizioni = meta.prescrizioni; // e per i farmaci prescritti
+  if (meta.consensi && meta.consensi.length) out.consensi = meta.consensi; // e per i consensi
   await S.drive.writeJson(metaPath(p), out);
 }
 
@@ -1329,6 +1342,107 @@ function sanitariValore(s, k) {
   if (k !== "terapia") return v;
   return [...(s.terapiaFarmaci || []).map(rigaFarmaco), v].filter(Boolean).join("\n");
 }
+
+// ---------- consensi (cure, privacy, telemedicina, HIV): solo pazienti dello Studio ----------
+// I dati del paziente stanno nell'intestazione del documento. Finché non è firmato, il consenso si riscrive con i dati attuali.
+function datiConsenso(p, meta, def, scelte, firma) {
+  const a = meta.anagrafica || {};
+  const extraLines = ANAG_DOC.filter(([k]) => a[k]).map(([k, l]) => [k === "nascita" ? etichettaNascita(a.sesso) : k === "luogoNascita" ? etichettaLuogoNato(a.sesso) : l, k === "nascita" ? itDate(a[k]) : a[k]]);
+  return { tipo: "Consenso", nomeBreve: def.nomeBreve, titolo: def.titolo, data: todayISO(), paziente: patientFullName(p, meta), extraLines, sesso: a.sesso || "",
+    testo: testoConsenso(def, contesto(a, S.st.profile), scelte), consenso: true, firmaPaz: firma ? firma.dataUrl : "", firmatoIl: firma ? firma.quando : "" };
+}
+// Scrive Word e PDF del consenso (stesso nome a ogni aggiornamento) e aggiorna lo stato nel file del paziente.
+async function scriviConsenso(p, meta, def, scelte, firma) {
+  const d = datiConsenso(p, meta, def, scelte, firma);
+  let rec = (meta.consensi || []).find((r) => r.id === def.id);
+  const nome = rec ? rec.file : docFileName(d);
+  const wb = await buildDocx(S.st.profile, d, S.st.layout), pb = await buildPdf(S.st.profile, d, S.st.layout);
+  const up = await caricaRiprovando(p, nome, wb, "replace");
+  const upPdf = await caricaRiprovando(p, pdfNameOf(up.name || nome), pb, "replace");
+  if (!rec) { rec = { id: def.id, file: up.name || nome }; meta.consensi = [...(meta.consensi || []), rec]; }
+  rec.data = d.data;
+  if (firma) { rec.stato = "firmato"; rec.firmatoIl = firma.quando; rec.scelte = scelte; } else { rec.stato = "da firmare"; delete rec.firmatoIl; delete rec.scelte; }
+  return [up, upPdf];
+}
+async function creaConsensi(p, done, silenzioso) { // crea quelli che mancano
+  if (p.group === "BMC") return 0;
+  await S.stP;
+  const meta = await loadMeta(p);
+  if (meta.readError) throw new Error("non riesco a leggere i dati del paziente: " + meta.readError);
+  const items = []; let n = 0;
+  try {
+    for (const def of CONSENSI) {
+      if ((meta.consensi || []).some((r) => r.id === def.id)) continue;
+      if (done) done.set(`${p.name}: ${def.nomeBreve}…`);
+      items.push(...await scriviConsenso(p, meta, def, {}, null)); n++;
+      await saveMeta(p, meta); // dopo ognuno: se si ferma a metà, quelli fatti restano registrati
+    }
+  } finally { if (items.length) { if (silenzioso) addLocalFiles(p, items); else afterSave(p, items); } }
+  return n;
+}
+async function aggiornaConsensi(p) { // riscrive quelli non ancora firmati con i dati attuali
+  if (p.group === "BMC") return 0;
+  const meta = await loadMeta(p);
+  const da = (meta.consensi || []).filter((r) => r.stato === "da firmare" && consensoDef(r.id));
+  if (!da.length) return 0;
+  const items = [];
+  try { for (const r of da) items.push(...await scriviConsenso(p, meta, consensoDef(r.id), {}, null)); await saveMeta(p, meta); }
+  finally { if (items.length) afterSave(p, items); }
+  return da.length;
+}
+function cardConsensi(p) {
+  const box = h("div", { class: "card" }, h("h4", {}, "Consensi"), h("div", { class: "spinner" }));
+  const pk = encodeURIComponent(p.path);
+  const show = (meta) => {
+    const rec = (id) => (meta.consensi || []).find((r) => r.id === id);
+    const mancanti = CONSENSI.filter((c) => !rec(c.id)).length, daFirmare = (meta.consensi || []).filter((r) => r.stato === "da firmare").length;
+    const lavora = async (msg, fn) => { const done = busy(msg); try { const n = await fn(done); toast(n ? "Fatto" : "Niente da fare"); } catch (e) { toast("Errore: " + e.message, true); } done(); loadMeta(p).then(show); };
+    box.replaceChildren(h("h4", {}, "Consensi"),
+      h("div", { class: "kvs" }, CONSENSI.map((c) => { const r = rec(c.id);
+        return h("div", { class: "kv" }, h("span", { class: "k" }, c.nomeBreve),
+          r ? h("span", {}, r.stato === "firmato" ? "✓ firmato il " + itDate((r.firmatoIl || "").slice(0, 10)) : "da firmare", " ", h("a", { class: "btn small", href: "#/consenso/" + pk + "/" + c.id }, r.stato === "firmato" ? "Rifai" : "✍️ Fai firmare")) : h("span", { class: "muted" }, "non creato")); })),
+      h("div", { class: "btnrow wrap" },
+        mancanti ? h("button", { class: "btn small", onclick: () => lavora("Creo i consensi…", (done) => creaConsensi(p, done)) }, "Crea consensi") : null,
+        daFirmare ? h("button", { class: "btn small", onclick: () => lavora("Aggiorno i consensi…", () => aggiornaConsensi(p)) }, "Aggiorna con i dati attuali") : null));
+  };
+  loadMeta(p).then(show);
+  return box;
+}
+// Schermata di firma: dati del paziente, testo con caselle e campi, poi la firma con il dito.
+function viewConsenso(pk, id) {
+  const p = patientByKey(pk), def = consensoDef(id);
+  const sec = h("section", { class: "card" }, h("div", { class: "spinner" }));
+  if (!p || !def || p.group === "BMC") { sec.replaceChildren(h("p", {}, "Consenso non trovato."), h("a", { class: "btn", href: "#/" }, "Indietro")); return sec; }
+  loadMeta(p).then(async (meta) => {
+    const a = meta.anagrafica || {}, ctx = contesto(a, S.st.profile), scelte = {};
+    const rec = (meta.consensi || []).find((r) => r.id === id);
+    const gruppo = (k) => (def.gruppi || []).find((g) => g.includes(k));
+    const manca = ANAG_DOC.filter(([k]) => !a[k] && k !== "luogoNascita").map(([, l]) => l);
+    const righe = def.righe.map((riga) => h("p", { class: "consriga" }, partiRiga(riga, ctx, scelte).map((x) => {
+      if (x.txt !== undefined) return grassetto(x.txt).map((s) => (s.bold ? h("b", {}, s.text) : s.text));
+      if (x.c) { const inp = h("input", { type: "checkbox", onchange: (e) => { scelte[x.c] = e.target.checked; if (e.target.checked) for (const o of gruppo(x.c) || []) if (o !== x.c) { scelte[o] = false; const el = sec.querySelector(`input[data-c="${o}"]`); if (el) el.checked = false; } } });
+        inp.dataset.c = x.c; return h("label", { class: "conscheck" }, inp, " " + x.label); }
+      return h("input", { class: "consfield", value: x.val, placeholder: x.label, "aria-label": x.label, oninput: (e) => { scelte[x.t] = e.target.value; } });
+    })));
+    sec.replaceChildren(
+      h("h2", {}, def.titolo), h("p", { class: "muted" }, "Paziente: " + patientFullName(p, meta)),
+      manca.length ? h("a", { class: "banner", href: "#/p/" + encodeURIComponent(p.path) }, "⚠︎ Mancano: " + manca.join(", ") + ". Completa prima i dati del paziente › ") : "",
+      rec && rec.stato === "firmato" ? h("p", { class: "banner" }, "Già firmato il " + itDate((rec.firmatoIl || "").slice(0, 10)) + ". Se firmi di nuovo, il file firmato viene sostituito (OneDrive conserva la versione precedente).") : "",
+      h("div", { class: "conswrap" }, righe),
+      h("div", { class: "btnrow" },
+        h("a", { class: "btn", href: "#/p/" + encodeURIComponent(p.path) }, "Annulla"),
+        h("button", { class: "btn primary", onclick: async () => {
+          const m = mancano(def, scelte); if (m) return toast(m, true);
+          const r = await apriFirma({ titolo: "Firma del paziente", conferma: "Conferma firma" }); if (!r) return;
+          const dt = new Date(), z = (n) => String(n).padStart(2, "0");
+          const quando = `${dt.getFullYear()}-${z(dt.getMonth() + 1)}-${z(dt.getDate())}T${z(dt.getHours())}:${z(dt.getMinutes())}`;
+          const done = busy("Salvo il consenso firmato…");
+          try { const items = await scriviConsenso(p, meta, def, { ...scelte }, { dataUrl: r.dataUrl, quando }); await saveMeta(p, meta); afterSave(p, items); done(); toast("Consenso firmato e salvato"); location.hash = "#/p/" + encodeURIComponent(p.path); }
+          catch (e) { done(); toast("Errore: " + e.message, true); }
+        } }, "✍️ Fai firmare")));
+  });
+  return sec;
+}
 // Dati sanitari: stessa scheda nascosta ".paziente.json" dell'anagrafica.
 const SANITARI_FIELDS = [["fisiologica", "Anamnesi fisiologica"], ["allergie", "Allergie"], ["apr", "APR (anamnesi patologica remota)"], ["terapia", "Terapia"]];
 const patientFullName = (p, meta) => {
@@ -1414,7 +1528,7 @@ function cardAnagrafica(p) {
         h("button", { class: "btn", onclick: () => show(meta) }, "Annulla"),
         h("button", { class: "btn primary", onclick: async () => {
           const done = busy("Salvo…");
-          try { meta.anagrafica = a; await saveMeta(p, meta); toast("Dati salvati"); } catch (e) { toast("Errore: " + e.message, true); }
+          try { meta.anagrafica = a; await saveMeta(p, meta); toast("Dati salvati"); aggiornaConsensi(p).catch((e) => toast("Dati salvati, ma i consensi non si sono aggiornati: " + e.message, true)); } catch (e) { toast("Errore: " + e.message, true); }
           done(); show(meta);
         } }, "Salva")));
     verifica();

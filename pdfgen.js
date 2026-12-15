@@ -1,5 +1,5 @@
 // Generazione PDF (testo vero, non immagine) per documento generico e referto BMC, con la libreria pdfmake.
-import { mergeLayout, headerLines, itDate, imgSize, grassetto, corpoDoc } from "./docgen.js";
+import { mergeLayout, headerLines, itDate, imgSize, grassetto, corpoDoc, firmaPazRiga } from "./docgen.js";
 import { oneLine, filled, ANAMNESI, ESAME, VITALS_W, vitals, visitLine, consenso1, firmaPaziente, CONSENSO_2, CONSENSO_3, FIRMA_PAZ } from "./bmcdoc.js";
 
 const A4W = 595.28;
@@ -79,6 +79,10 @@ export async function buildPdf(profile, d, layout) {
   for (const t of corpoDoc(d).split("\n")) body.push({ text: t ? grassetto(t).map((s) => ({ text: s.text, bold: s.bold, italics: s.italics, ...(s.underline ? { decoration: "underline" } : {}) })) : " ", alignment: L.justify ? "justify" : "left", margin: [0, 0, 0, 3] }); // stessa interlinea delle righe in alto: Invio = riga dopo, doppio Invio = riga vuota
 
   const sig = [];
+  if (d.consenso) {
+    sig.push({ text: firmaPazRiga(d), margin: [0, 14, 0, 4], unbreakable: true });
+    if (d.firmaPaz) sig.push({ image: d.firmaPaz, fit: [200 * PT, 80 * PT], margin: [0, 0, 0, 6] });
+  }
   // ordine: nome del medico, luogo e data, poi firma e timbro
   if (p.nome) sig.push({ text: p.nome, alignment: L.sigAlign, margin: [0, 22, 0, 3] });
   sig.push({ text: [p.luogo, itDate(d.data)].filter(Boolean).join(", "), alignment: L.sigAlign, margin: [0, p.nome ? 0 : 22, 0, 6] });

@@ -1,7 +1,7 @@
 // Service worker: tiene in cache solo i file dell'app (mai i dati dei pazienti).
-const CACHE = "gp-shell-v55";
+const CACHE = "gp-shell-v56";
 const CACHE_F = "gp-farmaci"; // elenco AIFA dei farmaci: resta in cache anche quando l'app si aggiorna
-const SHELL = ["./", "index.html", "styles.css", "app.js", "auth.js", "drive.js", "indexer.js", "docgen.js", "bmcdoc.js", "pdfgen.js", "config.js", "perf.js", "cf.js", "genere.js", "firma.js",
+const SHELL = ["./", "index.html", "styles.css", "app.js", "auth.js", "drive.js", "indexer.js", "docgen.js", "bmcdoc.js", "pdfgen.js", "config.js", "perf.js", "cf.js", "genere.js", "firma.js", "consensi.js",
   "vendor/msal-browser.min.js", "vendor/docx.umd.js", "vendor/qrcode.mjs", "manifest.webmanifest"];
 
 // GitHub Pages fa tenere i file al browser per 10 minuti: all'installazione si scaricano SEMPRE freschi (cache: "reload"),
