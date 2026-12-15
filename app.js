@@ -204,6 +204,7 @@ function render() {
     if (r.name === "p") { const ap = patientByKey(r.arg); if (ap) setTab(ap.group === "BMC" ? "bmc" : "studio"); }
   }
   document.body.dataset.view = r.name === "home" ? "home" : "detail";
+  { const wp = r.name === "p" ? patientByKey(r.arg) : null; document.body.dataset.wide = wp && wp.group !== "BMC" ? "1" : ""; } // scheda a tutto schermo, senza elenco accanto
   renderList();
   const d = $("#detail");
   d.replaceChildren();
@@ -505,7 +506,85 @@ async function openFolderOnline(path, known) {
   } catch (e) { if (w) w.close(); toast(e.message, true); }
 }
 
+// Scheda a riquadri per i pazienti dello Studio. I pazienti BMC restano con la scheda di sempre (non si toccano).
+// Fascia in testata: allergie, terapia e consensi sempre in vista; la terapia lunga si riassume (primi 2 + "+N") e si apre con un tocco.
+const nomeFarmaco = (x) => [x.nome, x.forma && x.forma.toLowerCase(), x.dose].filter(Boolean).join(" ");
+function testataClinica(p, azioni) {
+  const sub = h("div", { class: "sub muted small" });
+  const strip = h("div", { class: "strip" });
+  const wrap = h("div", { class: "head2" },
+    h("div", { class: "hname" }, h("a", { class: "btn small pback", href: "#/" }, "‹ Elenco"), h("div", {}, h("h1", {}, p.name), sub)),
+    strip, h("div", { class: "hacts" }, azioni));
+  const pill = (cls, label, text, ...extra) => h("div", { class: "pill " + cls }, h("div", { class: "pmain" }, h("small", {}, label), h("b", { class: "pt", title: text }, text)), ...extra);
+  const disegna = (meta) => {
+    const sn = meta.sanitari || {}, an = meta.anagrafica || {};
+    sub.textContent = [({ M: "Maschio", F: "Femmina" }[an.sesso] || ""), age(an.nascita), S.sc.namesOnly ? "" : `${p.files.length} documenti`].filter(Boolean).join(" · ");
+    const al = (sn.allergie || "").trim();
+    const farm = [...(sn.terapiaFarmaci || []).map(nomeFarmaco), ...(sn.terapia || "").split(/\n+/).map((x) => x.trim()).filter(Boolean)];
+    let terapia;
+    if (!farm.length) terapia = pill("vuoto", "Terapia", "nessuna indicata");
+    else {
+      const pop = h("div", { class: "pop", onclick: (e) => e.stopPropagation() }, h("h3", {}, `Terapia in corso (${farm.length} ${farm.length === 1 ? "farmaco" : "farmaci"})`), h("ol", {}, farm.map((f) => h("li", {}, f))));
+      terapia = pill("te", farm.length > 2 ? `Terapia · ${farm.length} farmaci` : "Terapia", farm.slice(0, 2).join(", "),
+        farm.length > 2 ? h("span", { class: "more" }, "+" + (farm.length - 2)) : null, farm.length > 2 ? h("span", { class: "chev" }, "▾") : null, farm.length > 2 ? pop : null);
+      if (farm.length > 2) { terapia.classList.add("click"); terapia.onclick = () => pop.classList.toggle("open"); }
+    }
+    const fatti = CONSENSI.filter((c) => consensoFirmato(meta, c.id)).length;
+    strip.replaceChildren(
+      al ? pill("al", "Allergie", al) : pill("vuoto", "Allergie", "nessuna indicata"),
+      terapia,
+      pill(fatti === CONSENSI.length ? "ok" : fatti ? "am" : "vuoto", "Consensi", `${fatti} su ${CONSENSI.length} firmati`));
+  };
+  const onMeta = (ev) => { if (!wrap.isConnected) { document.removeEventListener("metasalvata", onMeta); document.removeEventListener("click", chiudi); return; } if (ev.detail === p.path) loadMeta(p).then(disegna); };
+  const chiudi = () => wrap.querySelectorAll(".pop.open").forEach((x) => x.classList.remove("open"));
+  document.addEventListener("metasalvata", onMeta); document.addEventListener("click", (e) => { if (!e.target.closest(".pill.click")) chiudi(); });
+  loadMeta(p).then(disegna);
+  return wrap;
+}
+
 function viewPatient(key) {
+  const p = patientByKey(key);
+  if (!p || p.group === "BMC") return viewPatientClassico(key);
+  const pk = encodeURIComponent(p.path);
+  const pick = (cap) => {
+    const inp = h("input", { type: "file", multiple: true, accept: cap ? "image/*" : "", capture: cap ? "environment" : null, hidden: true,
+      onchange: () => inp.files.length && attachFlow(p, [...inp.files]) });
+    document.body.append(inp); inp.click(); setTimeout(() => inp.remove(), 60000);
+  };
+  const groups = new Map();
+  for (const f of p.files) { if (!groups.has(f.sub)) groups.set(f.sub, []); groups.get(f.sub).push(f); }
+  const keys = [...groups.keys()].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b, "it")));
+  const folderBtn = h("button", { class: "btn", title: "Apri la cartella del paziente su OneDrive", onclick: () => openFolderOnline(p.path, folderBtn.dataset.url) }, "📁 Apri cartella");
+  S.drive.stat(p.path).then((it) => { if (it && it.webUrl) folderBtn.dataset.url = it.webUrl; }).catch(() => {});
+  const documenti = S.sc.namesOnly ? h("div", { class: "card" }, h("h4", {}, "Documenti"), h("div", { class: "spinner" })) :
+    p.loadError ? h("div", { class: "card" }, h("p", {}, "⚠︎ Non sono riuscito a leggere i documenti di questo paziente. Premi ⟳ in alto per riprovare.")) :
+    p.files.length ? keys.map((k) => h("div", { class: "card" },
+      h("h4", {}, k ? "📁 " + k : "Documenti" + (keys.length === 1 ? ` (${p.files.length})` : "")),
+      h("ul", { class: "files" }, groups.get(k).map((f) => fileRow(f, true, p))))) :
+      h("div", { class: "card" }, h("h4", {}, "Documenti"), h("p", { class: "muted" }, "Cartella vuota. Crea un documento o allega un file."));
+  return h("section", { class: "pwide" },
+    testataClinica(p, [
+      h("a", { class: "btn primary", href: "#/nuovo/" + pk }, "📝 Nuovo documento"),
+      richiesteUI().btnRichiedi(p),
+      h("button", { class: "btn", onclick: () => pick(false) }, "📎 Allega file"),
+      h("button", { class: "btn", onclick: () => scanFlow(p) }, "📷 Scatta foto"),
+      matchMedia("(pointer: coarse)").matches ? null : h("button", { class: "btn", onclick: () => qrFlow(p) }, "📲 Foto dal telefono"),
+      folderBtn]),
+    h("div", { class: "pgrid" },
+      h("div", { class: "pc c6 main ab", "data-ic": "heart" }, cardSanitari(p)),
+      h("div", { class: "pc c3 ab", "data-ic": "user" }, cardAnagrafica(p)),
+      h("div", { class: "pc c3 quiet ab", "data-ic": "cal" }, cardEventi(p)),
+      h("div", { class: "pc c8 main stack", "data-ic": "file" }, documenti),
+      h("div", { class: "pc c4 stack", "data-ic": "pill" }, cardFarmaci(p), richiesteUI().cardRichieste(p)),
+      h("div", { class: "pc c6 quiet", "data-ic": "sign" }, cardConsensi(p)),
+      h("div", { class: "pc c6", "data-ic": "lock" }, cardNote(p))),
+    h("div", { class: "card subtle" },
+      h("button", { class: "btn small", onclick: () => movePatient(p, true) }, "➡︎ Sposta tra i pazienti BMC"),
+      h("button", { class: "btn small", onclick: () => hideFolder(p) }, "Nascondi dall'elenco"),
+      h("span", { class: "muted small" }, " Non cancella nulla: la cartella resta su OneDrive.")));
+}
+
+function viewPatientClassico(key) {
   const p = patientByKey(key);
   const pk = p && encodeURIComponent(p.path);
   if (!p) return h("section", { class: "card" }, h("p", {}, "Paziente non trovato."), h("a", { class: "btn", href: "#/" }, "Torna all'elenco"));
@@ -1319,11 +1398,11 @@ const richiesteUI = () => (_rich ||= creaRichieste({ h, modal, toast, busy, S, j
   ricarica: () => { if (route().name === "p") render(); } }));
 
 function cardFarmaci(p) {
-  const box = h("div", { class: "card", style: "display:none" }, h("h4", {}, "Farmaci prescritti"));
+  const box = h("div", { class: "card" }, h("h4", {}, "Ricette"));
   const disegna = (meta) => {
     const pr = meta.prescrizioni || [];
-    box.querySelectorAll("ul").forEach((u) => u.remove());
-    if (!pr.length) { box.style.display = "none"; return; }
+    box.querySelectorAll("ul, .vuoto-ric").forEach((u) => u.remove());
+    if (!pr.length) { box.append(h("p", { class: "muted small vuoto-ric" }, "Nessuna ricetta ancora. I farmaci prescritti compariranno qui.")); return; }
     const g = new Map();
     for (const x of pr) { const k = [x.nome, x.forma, x.dose].join("|"); const e = g.get(k) || { ...x, n: 0, ultima: "" }; e.n++; if ((x.data || "") >= e.ultima) { e.ultima = x.data || ""; e.pos = x.pos; e.conf = x.conf; } g.set(k, e); }
     box.append(h("ul", { class: "farmlist" }, ...[...g.values()].sort((a, b) => b.ultima.localeCompare(a.ultima)).map((e) => h("li", {},
