@@ -765,7 +765,16 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
   const anagBox = h("div", { class: "checks" });
   // "Nato il / Nata il", "Nato a / Nata a": l'etichetta segue il sesso
   const etichetta = (k, l) => (k === "nascita" ? etichettaNascita(anag.sesso) : k === "luogoNascita" ? etichettaLuogoNato(anag.sesso) : l);
-  const syncLines = () => { d.extraLines = ANAG_DOC.filter(([k]) => incl[k] && anag[k]).map(([k, l]) => [etichetta(k, l), k === "nascita" ? itDate(anag[k]) : anag[k]]); upd(); };
+  // Dati sanitari (solo pazienti dello Studio): caselle come per i dati anagrafici, non spuntate di partenza
+  const sanIncl = {}, sanVal = {};
+  const sanBox = h("div", { class: "checks" });
+  const unaRiga = (t) => t.split("\n").map((r) => r.replace(/^\s*[-•*]\s*/, "").trim()).filter(Boolean).join("; ");
+  const syncLines = () => {
+    d.extraLines = [
+      ...ANAG_DOC.filter(([k]) => incl[k] && anag[k]).map(([k, l]) => [etichetta(k, l), k === "nascita" ? itDate(anag[k]) : anag[k]]),
+      ...SANITARI_FIELDS.filter(([k]) => sanIncl[k] && sanVal[k]).map(([k, l]) => [l, sanVal[k]]),
+    ]; upd();
+  };
   if (!edit) loadMeta(p).then((meta) => { // in modifica restano i dati già salvati nel documento
     anag = meta.anagrafica; d.paziente = patientFullName(p, meta);
     sessoPaz = anag.sesso || "";
@@ -775,27 +784,11 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
       h("label", { class: "check" }, h("input", { type: "checkbox", checked: !!incl[k], onchange: (e) => { incl[k] = e.target.checked; syncLines(); } }), " " + etichetta(k, l)))] : []));
     syncLines();
   });
-  // Inserisci nel testo (dove hai il cursore) pezzi dei "Dati sanitari" del paziente, oppure tutta l'anamnesi. Solo pazienti dello Studio.
-  const ins = h("div", { class: "btnrow wrap", style: "display:none;align-items:center" });
-  const inserisci = (txt) => {
-    const v = ta.value, a = ta.selectionStart ?? v.length, b = ta.selectionEnd ?? a;
-    const prima = v.slice(0, a), dopo = v.slice(b);
-    const sep = !prima || prima.endsWith("\n\n") ? "" : prima.endsWith("\n") ? "\n" : "\n\n";
-    const blocco = sep + txt + "\n";
-    ta.value = d.testo = prima + blocco + dopo;
-    ta.focus(); ta.setSelectionRange(prima.length + blocco.length, prima.length + blocco.length);
-    upd();
-  };
-  if (p.group !== "BMC") loadMeta(p).then((meta) => {
-    const s = meta.sanitari || {}, brevi = { fisiologica: "Fisiologica", allergie: "Allergie", apr: "APR", terapia: "Terapia" };
-    const eti = { fisiologica: "ANAMNESI FISIOLOGICA", allergie: "ALLERGIE", apr: "APR", terapia: "TERAPIA" };
-    const voci = SANITARI_FIELDS.map(([k]) => [k, (s[k] || "").trim()]).filter(([, t]) => t);
-    if (!voci.length) return;
-    const blocco = ([k, t]) => (t.includes("\n") ? eti[k] + "\n" + t : eti[k] + ": " + t);
-    ins.replaceChildren(h("span", { class: "muted small" }, "Inserisci dai dati sanitari:"),
-      h("button", { class: "btn small primary", title: "Inserisce tutte le voci compilate", onclick: () => inserisci(voci.map(blocco).join("\n\n")) }, "Tutta l'anamnesi"),
-      ...voci.map((v) => h("button", { class: "btn small", onclick: () => inserisci(blocco(v)) }, "+ " + brevi[v[0]])));
-    ins.style.display = "";
+  if (!edit && p.group !== "BMC") loadMeta(p).then((meta) => { // in modifica restano i dati già salvati nel documento
+    const s = meta.sanitari || {};
+    SANITARI_FIELDS.forEach(([k]) => { sanVal[k] = unaRiga(s[k] || ""); });
+    sanBox.replaceChildren(h("div", { class: "muted small full" }, "Dati sanitari da riportare nel documento:"), ...SANITARI_FIELDS.map(([k, l]) =>
+      h("label", { class: "check" + (sanVal[k] ? "" : " muted") }, h("input", { type: "checkbox", checked: false, disabled: !sanVal[k], onchange: (e) => { sanIncl[k] = e.target.checked; syncLines(); } }), " " + l + (sanVal[k] ? "" : " (vuoto)"))));
   });
   const noProfile = !S.st.profile.nome;
   const base = () => (edit ? edit.fileName : docFileName(d)); // in modifica i file mantengono il loro nome e si sovrascrivono (OneDrive conserva le versioni precedenti)
@@ -809,7 +802,7 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
       h("h2", {}, edit ? "Modifica documento" : "Nuovo documento"), h("p", { class: "muted" }, "Paziente: " + p.name + (edit ? " · " + edit.fileName : "")),
       noProfile ? h("a", { class: "banner", href: "#/layout" }, "⚠︎ Intestazione, firma e timbro non ancora impostati › ") : h("a", { class: "small", href: "#/layout" }, "✎ Modifica layout"),
       h("div", { class: "grid2" }, h("label", {}, "Tipo", tipo), h("label", {}, "Data", data)),
-      h("label", {}, "Titolo", tit), evSel && evSel.box, anagBox, ins, h("label", {}, "Testo", ta),
+      h("label", {}, "Titolo", tit), evSel && evSel.box, anagBox, sanBox, h("label", {}, "Testo", ta),
       h("div", { class: "btnrow wrap" },
         h("a", { class: "btn", href: "#/p/" + encodeURIComponent(p.path) }, "Annulla"),
         shareBtn,
