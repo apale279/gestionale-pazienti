@@ -23,6 +23,38 @@ export function creaRichieste(c) {
     return r;
   }
 
+  // ---------- controllo automatico ----------
+  // Le richieste aperte si ricordano per paziente; l'app le controlla da sola ogni minuto (e al ritorno sulla finestra),
+  // così appena il paziente firma, il PDF si crea e si salva nella sua cartella senza aprire la scheda.
+  const REG = "gp_richieste_attive";
+  const leggiReg = () => { try { return JSON.parse(localStorage.getItem(REG) || "[]"); } catch { return []; } };
+  const scriviReg = (l) => { try { localStorage.setItem(REG, JSON.stringify([...new Set(l)])); } catch { /* ignora */ } };
+  const registra = (path) => scriviReg([...leggiReg(), path]);
+  const deregistra = (path) => scriviReg(leggiReg().filter((x) => x !== path));
+  let sorvegliando = false;
+  async function controllaTutte() {
+    if (sorvegliando || !S.drive || !S.sc) return;
+    sorvegliando = true;
+    try {
+      for (const path of leggiReg()) {
+        const p = (S.sc.patients || []).find((x) => x.path === path); // mai BMC
+        if (!p) continue;
+        try {
+          const meta = await loadMeta(p);
+          if (!(meta.richieste || []).some((v) => v.kind === "richiesta" && Array.isArray(v.fatto))) { deregistra(path); continue; }
+          const n = await elabora(p, meta);
+          if (n) toast("Consenso firmato: PDF salvato nella cartella di " + p.name);
+        } catch { /* ritenta al prossimo giro */ }
+      }
+    } finally { sorvegliando = false; }
+  }
+  function avviaControllo() {
+    if (avviaControllo.fatto) return; avviaControllo.fatto = true;
+    setTimeout(controllaTutte, 4000);
+    setInterval(() => { if (document.visibilityState === "visible") controllaTutte(); }, 60000);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") controllaTutte(); });
+  }
+
   // ---------- "Richiedi dati" ----------
 // I consensi sono i 4 fissi dello Studio (consensi.js): cure, privacy, telemedicina, HIV.
   const valoreAttuale = (meta, g, k) => String(g === "anagrafica" ? (meta.anagrafica[k] || "") : sanitariValore(meta.sanitari || {}, k)).trim();
@@ -89,6 +121,7 @@ export function creaRichieste(c) {
       voce = { id, kind: "richiesta", creata: new Date().toISOString(), priv, chiave, campi: campi.map(({ k, label, g }) => ({ k, label, g })), consensi: cons.map((x) => ({ id: x.id, nome: x.nomeBreve })), fatto: [] };
       meta.richieste = [...(meta.richieste || []), voce];
       await saveMeta(p, meta);
+      registra(p.path);
     } catch (e) { toast("Errore: " + e.message, true); }
     done();
     if (voce) invio(p, meta, voce);
@@ -143,7 +176,7 @@ export function creaRichieste(c) {
       try { await elabora(p, metaCorrente); } finally { controllando = false; }
       disegna(metaCorrente);
     }
-    loadMeta(p).then((meta) => { metaCorrente = meta; disegna(meta); if ((meta.richieste || []).length) ricontrolla(); });
+    loadMeta(p).then((meta) => { metaCorrente = meta; disegna(meta); if ((meta.richieste || []).length) { registra(p.path); ricontrolla(); } });
     return box;
   }
 
@@ -280,5 +313,6 @@ export function creaRichieste(c) {
        } }, "Applica")]);
   }
 
+  avviaControllo();
   return { btnRichiedi: (p) => h("button", { class: "btn", onclick: () => richiedi(p) }, "📨 Richiedi dati"), cardRichieste };
 }

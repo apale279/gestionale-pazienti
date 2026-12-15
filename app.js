@@ -1887,6 +1887,7 @@ async function startWith(drive) {
   if (drive.isDemo) window.__S = S; // solo in prova: serve ai test automatici
   if (route().name === "firma") return paginaFirma(route().arg); // aperto dal QR del computer: solo il riquadro per firmare
   buildShell();
+  setTimeout(() => richiesteUI(), 0); // avvia il controllo automatico delle risposte dei pazienti
   // Impostazioni e dati BMC (con le immagini) si leggono in background: non bloccano la comparsa dell'elenco.
   S.stP = timed("impostazioni: lettura", () => loadSettings()).finally(() => (S.stDone = true));
   S.bmcP = timed("dati BMC: lettura", () => loadBmc()).finally(() => (S.bmcDone = true));
