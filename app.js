@@ -202,7 +202,7 @@ function render() {
   renderList();
   const d = $("#detail");
   d.replaceChildren();
-  const needs = { nuovo: ["st"], layout: ["st"], bmc: ["st", "bmc"], impostazioni: ["st", "bmc"] }[r.name];
+  const needs = { nuovo: ["st"], layout: ["st"], bmc: ["st", "bmc"], modifica: ["st", "bmc"], impostazioni: ["st", "bmc"] }[r.name];
   if (needs && !(S.stDone && (!needs.includes("bmc") || S.bmcDone))) {
     d.append(h("div", { class: "card" }, h("div", { class: "spinner" })));
     Promise.all([S.stP, S.bmcP]).then(() => render());
@@ -220,6 +220,7 @@ function render() {
   else if (r.name === "layout") d.append(viewLayout());
   else if (r.name === "paziente") d.append(viewNewPatient(r.arg === "bmc"));
   else if (r.name === "bmc") d.append(viewBmcDoc(r.arg));
+  else if (r.name === "modifica") d.append(viewEditDoc(r.arg, r.extra));
   else if (r.name === "bmcfiles") d.append(viewBmcFiles());
   else d.append(viewHome());
   window.scrollTo(0, 0);
@@ -309,12 +310,42 @@ function appLink(f) {
   if (!scheme || !f.driveId || S.drive.isDemo) return null;
   return { label: scheme === "ms-word" ? "Word" : "Excel", href: `${scheme}:ofe|u|https://d.docs.live.net/${f.driveId.toLowerCase()}/${f.path.split("/").map(encodeURIComponent).join("/")}` };
 }
-function fileRow(f, withMeta = true) {
+// Documenti creati dal gestionale: accanto al file Word, in "<paziente>/.modifica/<nome file>.json", restano i dati con cui riaprirli.
+// La cartella inizia con "." quindi l'elenco dei documenti non la mostra.
+const editPath = (p, fileName) => join(p.path, ".modifica", fileName + ".json");
+S.editNames = {};
+function editableNames(p) { // nomi dei documenti che si possono riaprire (letti una volta sola per paziente)
+  return (S.editNames[p.path] ||= S.drive.list(join(p.path, ".modifica"))
+    .then((items) => new Set(items.filter((x) => !x.isFolder && /\.json$/i.test(x.name)).map((x) => x.name.slice(0, -5))))
+    .catch(() => new Set()));
+}
+async function saveEditData(p, fileName, kind, d) {
+  try { await S.drive.writeJson(editPath(p, fileName), { v: 1, kind, salvato: new Date().toISOString(), d }); }
+  catch (e) { console.warn("dati di modifica non salvati", e); toast("Documento salvato, ma non potrai riaprirlo per modificarlo: " + e.message, true); }
+  delete S.editNames[p.path];
+}
+// Apre il documento nel modulo di creazione, con i dati salvati.
+function viewEditDoc(key, fileName) {
+  const p = patientByKey(key);
+  const box = h("section", {}, h("div", { class: "card" }, h("div", { class: "spinner" })));
+  if (!p) return h("section", { class: "card" }, h("p", {}, "Paziente non trovato."), h("a", { class: "btn", href: "#/" }, "Torna all'elenco"));
+  const back = h("a", { class: "btn", href: "#/p/" + encodeURIComponent(p.path) }, "Torna al paziente");
+  S.drive.readJson(editPath(p, fileName)).then((rec) => {
+    if (!rec || !rec.d) return box.replaceChildren(h("div", { class: "card" }, h("p", {}, "Non ho i dati per modificare questo documento: è stato creato fuori dal gestionale, oppure il file è stato rinominato."), back));
+    box.replaceChildren(...viewNewDoc(key, { fileName, d: rec.d }).childNodes);
+  }).catch((e) => box.replaceChildren(h("div", { class: "card" }, h("p", {}, "Errore: " + e.message), back)));
+  return box;
+}
+function fileRow(f, withMeta = true, p = null) {
   const ap = appLink(f);
+  const ed = p && p.group !== "BMC" && /\.docx$/i.test(f.name) // solo pazienti dello Studio
+    ? h("a", { class: "btn small appbtn", style: "display:none", title: "Riapri il documento e modificalo", href: "#/modifica/" + encodeURIComponent(p.path) + "/" + encodeURIComponent(f.name) }, "✎ Modifica") : null;
+  if (ed) editableNames(p).then((s) => { if (s.has(f.name)) ed.style.display = ""; });
   return h("li", { class: "frow" },
     h("button", { class: "file", onclick: () => openFile(f) },
       h("span", { class: "ficon" }, icon(f.name)),
       h("span", { class: "fbody" }, h("span", { class: "fname" }, f.name), withMeta ? h("span", { class: "fmeta" }, [f.date ? itDate(f.date) : "", fmtSize(f.size)].filter(Boolean).join(" · ")) : null)),
+    ed,
     ap ? h("a", { class: "btn small appbtn", href: ap.href, title: "Apri nell'app " + ap.label + " (sperimentale)" }, ap.label) : null,
     h("button", { class: "btn small appbtn", title: "Condividi", onclick: () => shareExisting(f) }, "📤"));
 }
@@ -358,7 +389,7 @@ function viewPatient(key) {
     p.loadError ? h("div", { class: "card" }, h("p", {}, "⚠︎ Non sono riuscito a leggere i documenti di questo paziente. Premi ⟳ in alto per riprovare.")) :
     p.files.length ? keys.map((k) => h("div", { class: "card" },
       k ? h("h4", {}, "📁 " + k) : h("h4", {}, "Documenti"),
-      h("ul", { class: "files" }, groups.get(k).map((f) => fileRow(f))))) :
+      h("ul", { class: "files" }, groups.get(k).map((f) => fileRow(f, true, p))))) :
       h("div", { class: "card" }, h("p", { class: "muted" }, "Cartella vuota. Crea un documento o allega un file.")),
     h("div", { class: "card subtle" },
       h("button", { class: "btn small", onclick: () => movePatient(p, p.group !== "BMC") }, p.group === "BMC" ? "↩︎ Sposta tra i pazienti dello Studio" : "➡︎ Sposta tra i pazienti BMC"),
@@ -593,11 +624,11 @@ const TEXTS = {
   Lettera: "", Nota: "",
 };
 
-function viewNewDoc(key) {
+function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un documento già salvato e ne sovrascrive i file
   const p = patientByKey(key);
   if (!p) return h("section", { class: "card" }, h("p", {}, "Paziente non trovato."));
-  const d = { tipo: CONFIG.docTypes[0], data: todayISO(), titolo: "", testo: TEXTS[CONFIG.docTypes[0]] || "", paziente: p.name, extraLines: [] };
-  let tpl = d.testo;
+  const d = edit ? { titolo: "", extraLines: [], ...edit.d } : { tipo: CONFIG.docTypes[0], data: todayISO(), titolo: "", testo: TEXTS[CONFIG.docTypes[0]] || "", paziente: p.name, extraLines: [] };
+  let tpl = edit ? null : d.testo; // in modifica il testo è quello salvato: cambiare tipo non lo sostituisce
   // I modelli hanno le forme doppie ("il/la", "visitato/a"): con il sesso registrato diventano quelle giuste.
   let sessoPaz = "";
   const modello = (t) => adattaSesso(TEXTS[t] || "", sessoPaz);
@@ -605,8 +636,9 @@ function viewNewDoc(key) {
   const upd = () => { prev.innerHTML = previewHtml(S.st.profile, d, esc, S.st.layout); };
   const tipo = h("select", { onchange: (e) => { d.tipo = e.target.value; if (d.testo === tpl || !d.testo.trim()) { tpl = modello(d.tipo); d.testo = tpl; ta.value = tpl; } upd(); } },
     CONFIG.docTypes.map((t) => h("option", { value: t }, t)));
+  if (edit) tipo.value = d.tipo;
   const data = h("input", { type: "date", value: d.data, oninput: (e) => { d.data = e.target.value; upd(); } });
-  const tit = h("input", { placeholder: "Titolo (se vuoto: tipo di documento)", oninput: (e) => { d.titolo = e.target.value; upd(); } });
+  const tit = h("input", { value: d.titolo || "", placeholder: "Titolo (se vuoto: tipo di documento)", oninput: (e) => { d.titolo = e.target.value; upd(); } });
   const ta = h("textarea", { rows: 14, value: d.testo, oninput: (e) => { d.testo = e.target.value; upd(); } });
   upd();
   // Dati anagrafici del paziente: se inseriti, si possono riportare nel documento
@@ -616,7 +648,7 @@ function viewNewDoc(key) {
   // "Nato il / Nata il", "Nato a / Nata a": l'etichetta segue il sesso
   const etichetta = (k, l) => (k === "nascita" ? etichettaNascita(anag.sesso) : k === "luogoNascita" ? etichettaLuogoNato(anag.sesso) : l);
   const syncLines = () => { d.extraLines = ANAG_DOC.filter(([k]) => incl[k] && anag[k]).map(([k, l]) => [etichetta(k, l), k === "nascita" ? itDate(anag[k]) : anag[k]]); upd(); };
-  loadMeta(p).then((meta) => {
+  if (!edit) loadMeta(p).then((meta) => { // in modifica restano i dati già salvati nel documento
     anag = meta.anagrafica; d.paziente = patientFullName(p, meta);
     sessoPaz = anag.sesso || "";
     if (sessoPaz && (d.testo === tpl || !d.testo.trim())) { tpl = modello(d.tipo); d.testo = tpl; ta.value = tpl; } // testo non ancora modificato: lo si adatta
@@ -626,13 +658,14 @@ function viewNewDoc(key) {
     syncLines();
   });
   const noProfile = !S.st.profile.nome;
-  const base = () => docFileName(d);
+  const base = () => (edit ? edit.fileName : docFileName(d)); // in modifica i file mantengono il loro nome e si sovrascrivono (OneDrive conserva le versioni precedenti)
+  const conflict = edit ? "replace" : "rename";
   const makeDocx = () => buildDocx(S.st.profile, d, S.st.layout);
   const makePdf = () => buildPdf(S.st.profile, d, S.st.layout);
   const shareBtn = shareButton(makePdf, () => pdfNameOf(base()), "application/pdf", () => JSON.stringify(d));
   return h("section", {},
     h("div", { class: "card" },
-      h("h2", {}, "Nuovo documento"), h("p", { class: "muted" }, "Paziente: " + p.name),
+      h("h2", {}, edit ? "Modifica documento" : "Nuovo documento"), h("p", { class: "muted" }, "Paziente: " + p.name + (edit ? " · " + edit.fileName : "")),
       noProfile ? h("a", { class: "banner", href: "#/layout" }, "⚠︎ Intestazione, firma e timbro non ancora impostati › ") : h("a", { class: "small", href: "#/layout" }, "✎ Modifica layout"),
       h("div", { class: "grid2" }, h("label", {}, "Tipo", tipo), h("label", {}, "Data", data)),
       h("label", {}, "Titolo", tit), anagBox, h("label", {}, "Testo", ta),
@@ -645,11 +678,12 @@ function viewNewDoc(key) {
           const r = await guard(() => Promise.all([makeDocx(), makePdf()])); if (!r) return;
           const done = busy("Salvo Word e PDF nella cartella del paziente…");
           let up, upPdf;
-          try { [up, upPdf] = await Promise.all([S.drive.upload(p.path, base(), r[0]), S.drive.upload(p.path, pdfNameOf(base()), r[1])]); }
-          catch (e) { done(); return toast("Errore nel salvataggio: " + e.message, true); }
+          try { [up, upPdf] = await Promise.all([S.drive.upload(p.path, base(), r[0], conflict), S.drive.upload(p.path, pdfNameOf(base()), r[1], conflict)]); }
+          catch (e) { done(); return toast("Errore nel salvataggio" + (e.status === 423 ? ": il file è aperto in Word, chiudilo e riprova" : ": " + e.message), true); }
+          await saveEditData(p, (up && up.name) || base(), "doc", d); // dati per poterlo riaprire e modificare
           done(); afterSave(p, [up, upPdf]);
-          savedDialog(p, { pdf: r[1], pdfName: pdfNameOf(base()), docxName: base(), docxUrl: up && up.webUrl });
-        } }, "Salva su OneDrive (Word + PDF)"))),
+          savedDialog(p, { pdf: r[1], pdfName: pdfNameOf((up && up.name) || base()), docxName: (up && up.name) || base(), docxUrl: up && up.webUrl });
+        } }, edit ? "Salva modifiche (Word + PDF)" : "Salva su OneDrive (Word + PDF)"))),
     h("div", { class: "card" }, h("h4", {}, "Anteprima"), prev));
 }
 async function guard(fn) {
