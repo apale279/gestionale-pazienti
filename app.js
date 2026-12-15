@@ -529,7 +529,7 @@ function viewPatient(key) {
         h("button", { class: "btn", onclick: () => scanFlow(p) }, "📷 Scatta foto"),
         matchMedia("(pointer: coarse)").matches ? null : h("button", { class: "btn", onclick: () => qrFlow(p) }, "📲 Foto dal telefono"),
       )),
-    cardAnagrafica(p), p.group === "BMC" ? null : cardSanitari(p), p.group === "BMC" ? null : cardEventi(p), cardNote(p), // i pazienti BMC non si toccano: niente dati sanitari
+    cardAnagrafica(p), p.group === "BMC" ? null : cardSanitari(p), p.group === "BMC" ? null : cardFarmaci(p), p.group === "BMC" ? null : cardEventi(p), cardNote(p), // i pazienti BMC non si toccano: niente dati sanitari
     S.sc.namesOnly ? h("div", { class: "card" }, h("h4", {}, "Documenti"), h("div", { class: "spinner" })) :
     p.loadError ? h("div", { class: "card" }, h("p", {}, "⚠︎ Non sono riuscito a leggere i documenti di questo paziente. Premi ⟳ in alto per riprovare.")) :
     p.files.length ? keys.map((k) => h("div", { class: "card" },
@@ -769,6 +769,7 @@ const TEXTS = {
   Relazione: "Egregio Collega,\n\nsi relaziona in merito al/alla paziente sopra indicato/a.\n\n\nCordiali saluti.",
   Anamnesi: "*Anamnesi familiare:*\n\n*Anamnesi fisiologica:*\n\n*Anamnesi patologica remota:*\n\n*Anamnesi patologica prossima:*\n",
   Ricetta: "*Si prescrive:*\n\n",
+  "Ricetta farmaci": "",
   Consenso: "Il/La sottoscritto/a, dopo aver ricevuto adeguata informazione, acconsente al trattamento proposto e al trattamento dei dati personali ai sensi del Reg. UE 2016/679.",
   Lettera: "", Nota: "",
 };
@@ -783,12 +784,13 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
   const modello = (t) => adattaSesso(TEXTS[t] || "", sessoPaz);
   const prev = h("div", { class: "preview" });
   const upd = () => { prev.innerHTML = previewHtml(S.st.profile, d, esc, S.st.layout); };
-  const tipo = h("select", { onchange: (e) => { d.tipo = e.target.value; if (d.testo === tpl || !d.testo.trim()) { tpl = modello(d.tipo); d.testo = tpl; ta.value = tpl; } upd(); } },
+  const tipo = h("select", { onchange: (e) => { d.tipo = e.target.value; aggiornaTipo(); if (d.testo === tpl || !d.testo.trim()) { tpl = modello(d.tipo); d.testo = tpl; ta.value = tpl; } upd(); } },
     CONFIG.docTypes.map((t) => h("option", { value: t }, t)));
   if (edit) tipo.value = d.tipo;
   const data = h("input", { type: "date", value: d.data, oninput: (e) => { d.data = e.target.value; upd(); } });
   const tit = h("input", { value: d.titolo || "", placeholder: "Titolo (se vuoto: tipo di documento)", oninput: (e) => { d.titolo = e.target.value; upd(); } });
-  const nb = h("input", { value: d.nomeBreve || "", maxlength: 40, placeholder: "es. nome del farmaco", autocomplete: "off", oninput: (e) => { d.nomeBreve = e.target.value; } });
+  let nbToccato = !!d.nomeBreve; // se lo scrivi tu, non lo cambio più da solo
+  const nb = h("input", { value: d.nomeBreve || "", maxlength: 40, placeholder: "es. nome del farmaco", autocomplete: "off", oninput: (e) => { d.nomeBreve = e.target.value; nbToccato = true; } });
   const ta = h("textarea", { rows: 14, value: d.testo, oninput: (e) => { d.testo = e.target.value; upd(); } });
   upd();
   // Dati anagrafici del paziente: se inseriti, si possono riportare nel documento
@@ -859,6 +861,11 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
     h("button", { type: "button", class: "ibtn fmt", title: "Sottolineato (Ctrl+U): __testo__", "aria-label": "Sottolineato", onmousedown: (e) => e.preventDefault(), onclick: () => stile("__") }, h("u", {}, "S")),
     h("span", { class: "muted small" }, "Seleziona il testo e premi il pulsante"));
   ta.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) { const m = { b: "*", i: "_", u: "__" }[e.key.toLowerCase()]; if (m) { e.preventDefault(); stile(m); } } });
+  // Ricetta farmaci: scelta dall'elenco AIFA (principio attivo → forma → dosaggio → confezione) o a mano; le note libere restano nel testo
+  const taLabel = h("label", {}, "Testo", ta);
+  const farmBox = pannelloFarmaci(d, () => { if (!nbToccato && !edit) { nb.value = d.nomeBreve = d.farmaci.map((x) => x.nome).join(", ").slice(0, 40); } upd(); });
+  const aggiornaTipo = () => { const f = d.tipo === "Ricetta farmaci"; farmBox.style.display = f ? "" : "none"; taLabel.firstChild.textContent = f ? "Note libere (sotto l'elenco dei farmaci)" : "Testo"; };
+  aggiornaTipo();
   const noProfile = !S.st.profile.nome;
   const base = () => (edit ? edit.fileName : docFileName(d)); // in modifica i file mantengono il loro nome e si sovrascrivono (OneDrive conserva le versioni precedenti)
   const conflict = edit ? "replace" : "rename";
@@ -871,7 +878,7 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
       h("h2", {}, edit ? "Modifica documento" : "Nuovo documento"), h("p", { class: "muted" }, "Paziente: " + p.name + (edit ? " · " + edit.fileName : "")),
       noProfile ? h("a", { class: "banner", href: "#/layout" }, "⚠︎ Intestazione, firma e timbro non ancora impostati › ") : h("a", { class: "small", href: "#/layout" }, "✎ Modifica layout"),
       h("div", { class: "grid2" }, h("label", {}, "Tipo", tipo), h("label", {}, "Data", data)),
-      h("label", {}, "Titolo", tit), edit ? null : h("label", {}, "Nome breve (facoltativo): compare nel nome del file", nb), evSel && evSel.box, anagBox, sanBox, fmtBar, h("label", {}, "Testo", ta),
+      h("label", {}, "Titolo", tit), edit ? null : h("label", {}, "Nome breve (facoltativo): compare nel nome del file", nb), evSel && evSel.box, anagBox, sanBox, farmBox, fmtBar, taLabel,
       h("div", { class: "btnrow wrap" },
         h("a", { class: "btn", href: "#/p/" + encodeURIComponent(p.path) }, "Annulla"),
         shareBtn,
@@ -899,6 +906,7 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
             done = busy("Salvo Word e PDF nella cartella del paziente…");
           }
           await saveEditData(p, (up && up.name) || base(), "doc", d); // dati per poterlo riaprire e modificare
+          if (d.tipo === "Ricetta farmaci" || (d.farmaci && d.farmaci.length)) await registraPrescrizioni(p, (up && up.name) || base(), d);
           await linkAfterSave(p, evSel, [up, upPdf]);
           done(); afterSave(p, [up, upPdf]);
           savedDialog(p, { pdf: r[1], pdfName: pdfNameOf((up && up.name) || base()), docxName: (up && up.name) || base(), docxUrl: up && up.webUrl });
@@ -1193,10 +1201,10 @@ const bmcPath = () => join(CONFIG.rootPath, CONFIG.appFolder, "bmc.json");
 function loadMeta(p) {
   if (!S.meta[p.path]) {
     S.meta[p.path] = (async () => {
-      const meta = { id: "", anagrafica: {}, sanitari: {}, eventi: [], readError: "" };
+      const meta = { id: "", anagrafica: {}, sanitari: {}, eventi: [], prescrizioni: [], readError: "" };
       try {
         const m = await S.drive.readJson(metaPath(p));
-        if (m) { meta.id = m.id || ""; meta.anagrafica = { ...(m.anagrafica || {}) }; meta.sanitari = { ...(m.sanitari || {}) }; meta.eventi = (m.eventi || []).map((e) => ({ ...e, files: [...(e.files || [])] })); }
+        if (m) { meta.id = m.id || ""; meta.anagrafica = { ...(m.anagrafica || {}) }; meta.sanitari = { ...(m.sanitari || {}) }; meta.eventi = (m.eventi || []).map((e) => ({ ...e, files: [...(e.files || [])] })); meta.prescrizioni = (m.prescrizioni || []).map((x) => ({ ...x })); }
       } catch (e) { console.warn("anagrafica", e); meta.readError = e.message; delete S.meta[p.path]; }
       return meta;
     })();
@@ -1210,7 +1218,109 @@ async function saveMeta(p, meta) {
   const out = { id: meta.id, anagrafica: meta.anagrafica };
   if (meta.sanitari && Object.keys(meta.sanitari).length) out.sanitari = meta.sanitari; // senza dati sanitari il file resta identico a prima (pazienti BMC compresi)
   if (meta.eventi && meta.eventi.length) out.eventi = meta.eventi; // idem per gli eventi
+  if (meta.prescrizioni && meta.prescrizioni.length) out.prescrizioni = meta.prescrizioni; // e per i farmaci prescritti
   await S.drive.writeJson(metaPath(p), out);
+}
+
+// ---------- Ricetta farmaci: elenco AIFA (principio attivo → forme → dosaggi → confezioni) ----------
+let farmaciP = null;
+const normF = (s) => String(s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+const capF = (s) => String(s).toLowerCase().replace(/^\s*./, (c) => c.toUpperCase());
+function farmaciDb() { // l'elenco (circa 1,4 MB) si scarica solo la prima volta che serve, poi resta in cache anche senza rete
+  if (!farmaciP) farmaciP = fetch("farmaci.json").then((r) => { if (!r.ok) throw new Error("elenco farmaci non disponibile"); return r.json(); }).then((j) => {
+    const nomi = j.farmaci.map((f) => normF(f.n)), marchi = j.marchi.map(([b]) => normF(b));
+    const cerca = (q) => {
+      const t = normF(q).split(" ").filter(Boolean); if (!t.length) return [];
+      const ok = (s) => t.every((x) => s.includes(x)), out = new Map();
+      nomi.forEach((n, i) => { if (ok(n)) out.set(i, { i, via: "", rank: n.startsWith(t[0]) ? 0 : (" " + n).includes(" " + t[0]) ? 1 : 3 }); });
+      marchi.forEach((b, k) => { if (ok(b)) for (const i of j.marchi[k][1]) if (!out.has(i)) out.set(i, { i, via: capF(j.marchi[k][0]), rank: b.startsWith(t[0]) ? 0 : (" " + b).includes(" " + t[0]) ? 2 : 4 }); });
+      return [...out.values()].sort((a, b) => a.rank - b.rank || j.farmaci[a.i].n.length - j.farmaci[b.i].n.length).slice(0, 12).map((r) => ({ ...r, f: j.farmaci[r.i] }));
+    };
+    return { j, cerca };
+  }).catch((e) => { farmaciP = null; throw e; });
+  return farmaciP;
+}
+// Campo a scelta: menu con le opzioni dell'elenco + "Altro (scrivi)"; senza opzioni è un campo libero.
+function campoScelta(label, opz, ph, dopo) {
+  const inp = h("input", { placeholder: ph || "Scrivi…", style: opz.length ? "display:none;margin-top:6px" : "", autocomplete: "off" });
+  const sel = h("select", { onchange: () => { inp.style.display = sel.value === "__altro" ? "" : "none"; if (sel.value === "__altro") inp.focus(); if (dopo) dopo(); } },
+    h("option", { value: "" }, "— non specificato —"), ...opz.map((o) => h("option", { value: o }, o)), h("option", { value: "__altro" }, "Altro (scrivi)…"));
+  return { box: h("label", {}, label, opz.length ? sel : null, inp), get value() { return opz.length ? (sel.value === "__altro" ? inp.value.trim() : sel.value) : inp.value.trim(); } };
+}
+function pannelloFarmaci(d, cambiato) {
+  d.farmaci = d.farmaci || [];
+  const elenco = h("ul", { class: "farmlist edit" });
+  const mostra = () => elenco.replaceChildren(...d.farmaci.map((f, i) => h("li", {},
+    h("div", { class: "fn" }, h("b", {}, f.nome), " " + [f.forma, f.dose, f.conf].filter(Boolean).join(" · ")),
+    h("input", { class: "pos", value: f.pos || "", placeholder: "Posologia (es. 1 cp ogni 8 ore per 5 giorni)", oninput: (e) => { f.pos = e.target.value; cambiato(); } }),
+    h("button", { type: "button", class: "ibtn", title: "Togli dalla ricetta", "aria-label": "Togli dalla ricetta", onclick: () => { d.farmaci.splice(i, 1); mostra(); cambiato(); } }, "✕"))));
+  const cerca = h("input", { type: "search", placeholder: "Cerca principio attivo o nome commerciale (es. paracetamolo, Tachipirina)", autocomplete: "off" });
+  const risultati = h("div", { class: "optlist" }), scheda = h("div", {}), fonte = h("p", { class: "muted small" });
+  const apri = (f, nomeManuale) => { // f = principio attivo dell'elenco; null = farmaco scritto a mano
+    risultati.replaceChildren();
+    const forme = f ? f.f : [];
+    const nomeIn = h("input", { value: f ? capF(f.n) : nomeManuale || "", placeholder: "Farmaco", readonly: !!f });
+    const slotDose = h("div", {}), slotConf = h("div", {});
+    let doseC, confC;
+    const forma = () => forme.find((x) => x.n === formaC.value);
+    const rifaiConf = () => { const fm = forma(), dose = doseC.value; confC = campoScelta("Confezione", fm ? (dose && fm.c[dose] ? fm.c[dose] : [...new Set(Object.values(fm.c).flat())]) : [], "es. 20 compresse"); slotConf.replaceChildren(confC.box); };
+    const rifaiDose = () => { const fm = forma(); doseC = campoScelta("Dosaggio", fm ? fm.d : [], "es. 500 mg", rifaiConf); slotDose.replaceChildren(doseC.box); rifaiConf(); };
+    const formaC = campoScelta("Forma", forme.map((x) => x.n), "es. compresse", rifaiDose);
+    rifaiDose();
+    const pos = h("input", { placeholder: "Posologia (es. 1 cp ogni 8 ore per 5 giorni)", autocomplete: "off" });
+    scheda.replaceChildren(h("div", { class: "farmscheda" },
+      h("label", {}, f ? "Principio attivo" : "Farmaco (scritto a mano)", nomeIn), formaC.box, slotDose, slotConf, h("label", {}, "Posologia", pos),
+      h("div", { class: "btnrow" },
+        h("button", { type: "button", class: "btn", onclick: () => scheda.replaceChildren() }, "Annulla"),
+        h("button", { type: "button", class: "btn primary", onclick: () => {
+          const nome = nomeIn.value.trim(); if (!nome) return toast("Scrivi il nome del farmaco.");
+          d.farmaci.push({ nome, forma: formaC.value, dose: doseC.value, conf: confC.value, pos: pos.value.trim(), ...(f && f.a ? { atc: f.a } : {}) });
+          scheda.replaceChildren(); cerca.value = ""; mostra(); cambiato();
+        } }, "Aggiungi alla ricetta"))));
+    if (!f) nomeIn.focus();
+  };
+  const risultatiDa = async () => {
+    const q = cerca.value; if (normF(q).length < 2) return risultati.replaceChildren();
+    try {
+      const db = await farmaciDb(); if (cerca.value !== q) return;
+      fonte.textContent = "Fonte: AIFA, banca dati farmaci (CC-BY 4.0), aggiornata al " + itDate(db.j.aggiornato) + ".";
+      const res = db.cerca(q);
+      risultati.replaceChildren(...(res.length ? res.map((r) => h("button", { type: "button", class: "opt", onclick: () => apri(r.f) },
+        h("span", { class: "otx" }, h("span", { class: "ot" }, capF(r.f.n)), h("span", { class: "os" }, [r.via && "come " + r.via, r.f.f.slice(0, 3).map((x) => x.n).join(", ")].filter(Boolean).join(" · "))))) : [h("p", { class: "muted small" }, "Nessun risultato: puoi scriverlo a mano.")]));
+    } catch (e) { risultati.replaceChildren(h("p", { class: "muted small" }, "Elenco non disponibile (" + e.message + "): scrivi il farmaco a mano.")); }
+  };
+  cerca.addEventListener("input", risultatiDa);
+  cerca.addEventListener("focus", () => { farmaciDb().catch(() => {}); });
+  mostra();
+  return h("div", { class: "card subtle farmbox" }, h("h4", {}, "Farmaci della ricetta"), elenco, cerca, risultati, scheda,
+    h("button", { type: "button", class: "btn small", onclick: () => apri(null, cerca.value.trim()) }, "Non lo trovo: lo scrivo a mano"), fonte);
+}
+// Elenco dei farmaci già prescritti al paziente (si aggiorna da solo quando salvi una "Ricetta farmaci").
+async function registraPrescrizioni(p, fileName, d) {
+  if (p.group === "BMC") return;
+  try {
+    const meta = await loadMeta(p), prima = meta.prescrizioni || [];
+    const dopo = prima.filter((x) => x.file !== fileName);
+    for (const f of d.farmaci || []) if (f && f.nome) dopo.push({ file: fileName, data: d.data, nome: f.nome, forma: f.forma || "", dose: f.dose || "", conf: f.conf || "", pos: f.pos || "" });
+    if (!prima.length && !dopo.length) return; // niente da scrivere: il file del paziente non cambia
+    meta.prescrizioni = dopo; await saveMeta(p, meta);
+  } catch (e) { toast("Salvato, ma l'elenco dei farmaci prescritti non è stato aggiornato: " + e.message, true); }
+}
+function cardFarmaci(p) {
+  const box = h("div", { class: "card", style: "display:none" }, h("h4", {}, "Farmaci prescritti"));
+  const disegna = (meta) => {
+    const pr = meta.prescrizioni || [];
+    box.querySelectorAll("ul").forEach((u) => u.remove());
+    if (!pr.length) { box.style.display = "none"; return; }
+    const g = new Map();
+    for (const x of pr) { const k = [x.nome, x.forma, x.dose].join("|"); const e = g.get(k) || { ...x, n: 0, ultima: "" }; e.n++; if ((x.data || "") >= e.ultima) { e.ultima = x.data || ""; e.pos = x.pos; e.conf = x.conf; } g.set(k, e); }
+    box.append(h("ul", { class: "farmlist" }, ...[...g.values()].sort((a, b) => b.ultima.localeCompare(a.ultima)).map((e) => h("li", {},
+      h("div", { class: "fn" }, h("b", {}, e.nome), " " + [e.forma, e.dose].filter(Boolean).join(" ")),
+      h("div", { class: "fmeta" }, [e.pos, e.ultima && "ultima " + itDate(e.ultima), e.n > 1 ? e.n + " volte" : ""].filter(Boolean).join(" · "))))));
+    box.style.display = "";
+  };
+  loadMeta(p).then(disegna);
+  return box;
 }
 // Dati sanitari: stessa scheda nascosta ".paziente.json" dell'anagrafica.
 const SANITARI_FIELDS = [["fisiologica", "Anamnesi fisiologica"], ["allergie", "Allergie"], ["apr", "APR (anamnesi patologica remota)"], ["terapia", "Terapia"]];

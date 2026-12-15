@@ -201,3 +201,13 @@ body.noscroll { overflow: hidden; }
 .fmtbar { display: flex; align-items: center; gap: 6px; margin: 10px 0 4px; }
 .ibtn.fmt { width: 38px; height: 38px; font-size: 16px; color: var(--text); background: var(--card); }
 .fmtbar .muted { margin-left: 6px; }
+
+/* Ricetta farmaci */
+.farmbox { margin: 10px 0; }
+.farmbox input[type="search"], .farmscheda input, .farmlist input.pos { width: 100%; box-sizing: border-box; }
+.farmlist { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.farmlist li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.farmlist.edit li { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; align-items: center; }
+.farmlist.edit .fn { grid-column: 1; } .farmlist.edit .pos { grid-column: 1; } .farmlist.edit .ibtn { grid-column: 2; grid-row: 1 / span 2; }
+.farmscheda { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); display: flex; flex-direction: column; gap: 8px; }
+.farmscheda label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--muted); }

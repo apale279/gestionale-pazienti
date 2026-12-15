@@ -22,5 +22,5 @@ export const CONFIG = {
   // Cartelle speciali che contengono altre cartelle-paziente.
   extraPatientContainers: [".Pazienti"],
 
-  docTypes: ["Visita", "Referto", "Certificato", "Anamnesi", "Relazione", "Ricetta", "Consenso", "Lettera", "Nota"],
+  docTypes: ["Visita", "Referto", "Certificato", "Anamnesi", "Relazione", "Ricetta", "Ricetta farmaci", "Consenso", "Lettera", "Nota"],
 };

@@ -60,6 +60,13 @@ export function grassetto(t, st = {}) {
   return out;
 }
 export const segmentiHtml = (t, esc) => grassetto(t).map((s) => { let h = esc(s.text); if (s.underline) h = `<u>${h}</u>`; if (s.italics) h = `<i>${h}</i>`; if (s.bold) h = `<b>${h}</b>`; return h; }).join("");
+// Corpo del documento: per la "Ricetta farmaci" prima l'elenco dei farmaci scelti, poi le note libere scritte nel testo.
+export function corpoDoc(d) {
+  const f = (d.farmaci || []).filter((x) => x && x.nome);
+  if (!f.length) return d.testo || "";
+  const righe = f.map((x, i) => `${i + 1}. *${x.nome}*` + ([x.forma && x.forma.toLowerCase(), x.dose].filter(Boolean).length ? " " + [x.forma && x.forma.toLowerCase(), x.dose].filter(Boolean).join(" ") : "") + (x.conf ? ` – ${x.conf}` : "") + (x.pos ? ` – ${x.pos}` : ""));
+  return ["*Si prescrive:*", ...righe].join("\n") + ((d.testo || "").trim() ? "\n\n" + d.testo : "");
+}
 export const itDate =(iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ""); return m ? `${m[3]}/${m[2]}/${m[1]}` : iso || ""; };
 export const todayISO = () => { const d = new Date(), p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 
@@ -140,7 +147,7 @@ export async function buildDocx(profile, d, layout) {
   body.push(new D.Paragraph({ spacing: { after: 60 }, children: [new D.TextRun({ text: "Paziente: ", bold: true }), new D.TextRun(d.paziente || "")] }));
   for (const [l, v] of d.extraLines || []) body.push(new D.Paragraph({ spacing: { after: 60 }, children: [new D.TextRun({ text: l + ": ", bold: true }), new D.TextRun(String(v))] }));
   body.push(new D.Paragraph({ spacing: { after: 240 }, children: [new D.TextRun({ text: "Data: ", bold: true }), new D.TextRun(itDate(d.data))] }));
-  for (const t of (d.testo || "").split("\n")) {
+  for (const t of corpoDoc(d).split("\n")) {
     // stessa interlinea delle righe in alto (Paziente, Anamnesi…): Invio = riga dopo; doppio Invio = riga vuota
     body.push(new D.Paragraph({ spacing: { after: 60 }, alignment: L.justify ? D.AlignmentType.JUSTIFIED : D.AlignmentType.LEFT, children: grassetto(t).map((s) => new D.TextRun({ text: s.text, bold: s.bold, italics: s.italics, underline: s.underline ? {} : undefined })) }));
   }
@@ -187,7 +194,7 @@ export function previewHtml(profile, d, esc, layout) {
   if (logo && L.logoPos === "sopra") head = `<div style="text-align:${L.hAlign}">${logo}${lines}</div>`;
   else if (logo) head = `<div style="display:flex;align-items:center;gap:12px;flex-direction:${L.logoPos === "destra" ? "row-reverse" : "row"}"><div>${logo}</div><div style="flex:1;text-align:${L.hAlign}">${lines}</div></div>`;
   else head = `<div style="text-align:${L.hAlign}">${lines}</div>`;
-  const body = (d.testo || "").split("\n").map((t) => `<p style="margin:0 0 3px">${segmentiHtml(t, esc) || "&nbsp;"}</p>`).join("");
+  const body = corpoDoc(d).split("\n").map((t) => `<p style="margin:0 0 3px">${segmentiHtml(t, esc) || "&nbsp;"}</p>`).join("");
   const pad = { narrow: "14px 16px", normal: "28px 32px", wide: "40px 48px" }[L.margin];
   const sigRow = p.firmaData && p.timbroData
     ? `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;flex-direction:${L.stampSide === "right" ? "row-reverse" : "row"}"><img src="${p.timbroData}" style="max-width:${L.stampW}px;max-height:90px"><img src="${p.firmaData}" style="max-width:${L.sigW}px;max-height:80px"></div>`
