@@ -175,6 +175,10 @@ async function refresh(silent = false, soft = false) {
   soft ? renderList() : render();
 }
 // ---------- shell ----------// ---------- shell ----------
+const comandiApp = () => h("div", { class: "appcmds" },
+  h("button", { class: "iconbtn", title: "Aggiorna", onclick: () => refresh(true) }, "⟳"),
+  h("a", { class: "iconbtn", title: "Layout referti", href: "#/layout" }, "✎"),
+  h("a", { class: "iconbtn", title: "Impostazioni", href: "#/impostazioni" }, "⚙︎"));
 function buildShell() {
   const root = $("#app");
   root.replaceChildren(...[
@@ -245,7 +249,7 @@ window.addEventListener("hashchange", render);
 const TITOLI_PAGINA = { nuovo: "Nuovo documento", modifica: "Modifica documento", consenso: "Firma del consenso", riordina: "File sciolti", impostazioni: "Impostazioni", layout: "Layout dei documenti", paziente: "Nuovo paziente" };
 function barraPagina(r, paz) {
   return h("div", { class: "pbar" }, h("a", { class: "btn small pback", href: paz ? "#/p/" + encodeURIComponent(paz.path) : "#/" }, paz ? "‹ Scheda" : "‹ Elenco"),
-    h("h1", {}, TITOLI_PAGINA[r.name] || ""), paz ? h("span", { class: "muted" }, paz.name) : null);
+    h("h1", {}, TITOLI_PAGINA[r.name] || ""), paz ? h("span", { class: "muted" }, paz.name) : null, h("span", { class: "spacer" }), comandiApp());
 }
 
 // ---------- elenco ----------
@@ -262,7 +266,7 @@ function renderList() {
         h("div", { class: "searchrow" },
           h("input", { id: "q", type: "search", placeholder: "Cerca paziente o documento…", autocomplete: "off", value: S.q, oninput: (e) => { S.q = e.target.value; renderItems(); } }),
           h("a", { id: "newbtn", class: "btn primary", href: "#/paziente" }, "+ Nuovo")),
-        h("div", { id: "chips", class: "tabs" })),
+        h("div", { id: "chips", class: "tabs" }), comandiApp()),
       h("div", { id: "sync", class: "sync" }), h("div", { id: "banner" }), h("div", { id: "items" }));
   }
   const nl = S.sc.loose.length;
@@ -463,7 +467,6 @@ async function anteprima(p, f) {
   catch (e) { done(); return toast("Anteprima non riuscita: " + e.message, true); }
   done();
   const close = modal(f.name, h("div", { class: "evmodal" },
-    h("p", { class: "muted small" }, "Sola lettura: solo il testo del Word, senza logo e impaginazione. Il file non è stato aperto."),
     h("div", { style: "white-space:pre-wrap" }, testo.trim() || "(documento vuoto)")), [h("button", { class: "btn primary", onclick: () => close() }, "Chiudi")]);
   document.querySelector(".modal:last-of-type")?.classList.add("wide");
 }
@@ -534,12 +537,12 @@ function testataClinica(p, azioni) {
   const sub = h("div", { class: "sub muted small" });
   const strip = h("div", { class: "strip" });
   const wrap = h("div", { class: "head2" },
-    h("div", { class: "hname" }, h("a", { class: "btn small pback", href: "#/" }, "‹ Elenco"), h("div", {}, h("h1", {}, p.name), sub)),
-    strip, h("div", { class: "hacts" }, azioni));
+    h("div", { class: "hname" }, h("a", { class: "btn small pback", href: "#/" }, "‹ Elenco"), h("div", { class: "htitle" }, h("h1", {}, p.name), sub)),
+    h("div", { class: "hacts" }, azioni), comandiApp(), strip);
   const pill = (cls, label, text, ...extra) => h("div", { class: "pill " + cls }, h("div", { class: "pmain" }, h("small", {}, label), h("b", { class: "pt", title: text }, text)), ...extra);
   const disegna = (meta) => {
     const sn = meta.sanitari || {}, an = meta.anagrafica || {};
-    sub.textContent = [({ M: "Maschio", F: "Femmina" }[an.sesso] || ""), age(an.nascita), S.sc.namesOnly ? "" : `${p.files.filter((f) => f.sub || !(meta.consensi || []).some((r) => r.file === f.name)).length} documenti`].filter(Boolean).join(" · ");
+    sub.textContent = [({ M: "Maschio", F: "Femmina" }[an.sesso] || ""), age(an.nascita)].filter(Boolean).join(" · ");
     const al = (sn.allergie || "").trim();
     const farm = [...(sn.terapiaFarmaci || []).map(nomeFarmaco), ...(sn.terapia || "").split(/\n+/).map((x) => x.trim()).filter(Boolean)];
     let terapia;
@@ -575,7 +578,7 @@ function viewPatient(key) {
   const folderBtn = h("button", { class: "btn", title: "Apri la cartella del paziente su OneDrive", onclick: () => openFolderOnline(p.path, folderBtn.dataset.url) }, "📁 Cartella");
   S.drive.stat(p.path).then((it) => { if (it && it.webUrl) folderBtn.dataset.url = it.webUrl; }).catch(() => {});
   // I consensi firmati stanno nel riquadro Consensi, non tra i Documenti.
-  const docBox = h("div", { class: "docwrap" });
+  const docBox = h("div", { class: "pc c8 main stack", "data-ic": "file" });
   const disegnaDoc = (meta) => {
     const esclusi = new Set(((meta && meta.consensi) || []).map((r) => r.file).filter(Boolean));
     const files = p.files.filter((f) => f.sub || !esclusi.has(f.name));
@@ -585,7 +588,7 @@ function viewPatient(key) {
     docBox.replaceChildren(...(files.length ? keys.map((k) => h("div", { class: "card" },
       h("h4", {}, k ? "📁 " + k : "Documenti" + (keys.length === 1 ? ` (${files.length})` : "")),
       h("ul", { class: "files" }, groups.get(k).map((f) => fileRow(f, true, p))))) :
-      [h("div", { class: "card" }, h("h4", {}, "Documenti"), h("p", { class: "muted" }, "Cartella vuota. Crea un documento o allega un file."))]));
+      [h("div", { class: "card" }, h("h4", {}, "Documenti"))]));
   };
   if (S.sc.namesOnly) docBox.append(h("div", { class: "card" }, h("h4", {}, "Documenti"), h("div", { class: "spinner" })));
   else if (p.loadError) docBox.append(h("div", { class: "card" }, h("p", {}, "⚠︎ Non sono riuscito a leggere i documenti di questo paziente. Premi ⟳ in alto per riprovare.")));
@@ -608,14 +611,13 @@ function viewPatient(key) {
       h("div", { class: "pc c3 ab", "data-ic": "user" }, cardAnagrafica(p)),
       h("div", { class: "pc c6 main ab", "data-ic": "heart" }, cardSanitari(p)),
       h("div", { class: "pc c3 quiet ab", "data-ic": "cal" }, cardEventi(p)),
-      h("div", { class: "pc c8 main stack", "data-ic": "file" }, documenti),
+      documenti,
       h("div", { class: "pc c4 stack", "data-ic": "pill" }, cardFarmaci(p)),
       h("div", { class: "pc c6 quiet", "data-ic": "sign" }, cardConsensi(p)),
       h("div", { class: "pc c6", "data-ic": "lock" }, cardNote(p))),
     h("div", { class: "card subtle" },
       h("button", { class: "btn small", onclick: () => movePatient(p, true) }, "➡︎ Sposta tra i pazienti BMC"),
-      h("button", { class: "btn small", onclick: () => hideFolder(p) }, "Nascondi dall'elenco"),
-      h("span", { class: "muted small" }, " Non cancella nulla: la cartella resta su OneDrive.")));
+      h("button", { class: "btn small", onclick: () => hideFolder(p) }, "Nascondi dall'elenco")));
 }
 
 function viewPatientClassico(key) {
@@ -952,7 +954,7 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
       altre = (d.extraLines || []).filter(([l]) => !ANAG_DOC.some(([k, ll]) => etichetta(k, ll) === l));
     }
     const avail = ANAG_DOC.filter(([k]) => anag[k]);
-    anagBox.replaceChildren(...(avail.length ? [h("div", { class: "muted small full" }, "Dati del paziente da riportare nel documento:"), ...avail.map(([k, l]) =>
+    anagBox.replaceChildren(...(avail.length ? [h("div", { class: "muted small full" }, "Dati del paziente"), ...avail.map(([k, l]) =>
       h("label", { class: "check" }, h("input", { type: "checkbox", checked: !!incl[k], onchange: (e) => { incl[k] = e.target.checked; syncLines(); } }), " " + etichetta(k, l)))] : []));
     if (!edit) syncLines(); // in modifica non si tocca nulla finché non cambi una casella
   });
@@ -960,7 +962,7 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
     const s = meta.sanitari || {};
     SANITARI_FIELDS.forEach(([k]) => { sanVal[k] = unaRiga(sanitariValore(s, k)); });
     if (edit) SANITARI_FIELDS.forEach(([k, l]) => { const r = ta.value.split("\n").find((x) => x.startsWith("*" + l + ":*")); if (r) sanRighe[k] = r; }); // voci già riportate nel testo
-    sanBox.replaceChildren(h("div", { class: "muted small full" }, "Dati sanitari da riportare nel testo (poi li puoi modificare):"), ...SANITARI_FIELDS.map(([k, l]) =>
+    sanBox.replaceChildren(h("div", { class: "muted small full" }, "Dati sanitari"), ...SANITARI_FIELDS.map(([k, l]) =>
       h("label", { class: "check" + (sanVal[k] || sanRighe[k] ? "" : " muted") }, h("input", { type: "checkbox", checked: !!sanRighe[k], disabled: !sanVal[k] && !sanRighe[k], onchange: (e) => sanToggle(k, l, e.target.checked) }), " " + l + (sanVal[k] || sanRighe[k] ? "" : " (vuoto)"))));
   });
   // Pulsanti B / I / S: mettono (o tolgono) i segni attorno al testo selezionato. B = *testo*, I = _testo_, S = __testo__
@@ -975,8 +977,7 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
   const fmtBar = h("div", { class: "fmtbar" },
     h("button", { type: "button", class: "ibtn fmt", title: "Grassetto (Ctrl+B): *testo*", "aria-label": "Grassetto", onmousedown: (e) => e.preventDefault(), onclick: () => stile("*") }, h("b", {}, "B")),
     h("button", { type: "button", class: "ibtn fmt", title: "Corsivo (Ctrl+I): _testo_", "aria-label": "Corsivo", onmousedown: (e) => e.preventDefault(), onclick: () => stile("_") }, h("i", {}, "I")),
-    h("button", { type: "button", class: "ibtn fmt", title: "Sottolineato (Ctrl+U): __testo__", "aria-label": "Sottolineato", onmousedown: (e) => e.preventDefault(), onclick: () => stile("__") }, h("u", {}, "S")),
-    h("span", { class: "muted small" }, "Seleziona il testo e premi il pulsante"));
+    h("button", { type: "button", class: "ibtn fmt", title: "Sottolineato (Ctrl+U): __testo__", "aria-label": "Sottolineato", onmousedown: (e) => e.preventDefault(), onclick: () => stile("__") }, h("u", {}, "S")));
   ta.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) { const m = { b: "*", i: "_", u: "__" }[e.key.toLowerCase()]; if (m) { e.preventDefault(); stile(m); } } });
   // Ricetta farmaci: scelta dall'elenco AIFA (principio attivo → forma → dosaggio → confezione) o a mano; le note libere restano nel testo
   const taLabel = h("label", {}, "Testo", ta);
@@ -995,7 +996,7 @@ function viewNewDoc(key, edit = null) { // edit = { fileName, d }: riapre un doc
       h("h2", {}, edit ? "Modifica documento" : "Nuovo documento"), h("p", { class: "muted" }, "Paziente: " + p.name + (edit ? " · " + edit.fileName : "")),
       noProfile ? h("a", { class: "banner", href: "#/layout" }, "⚠︎ Intestazione, firma e timbro non ancora impostati › ") : h("a", { class: "small", href: "#/layout" }, "✎ Modifica layout"),
       h("div", { class: "grid2" }, h("label", {}, "Tipo", tipo), h("label", {}, "Data", data)),
-      h("label", {}, "Titolo", tit), edit ? null : h("label", {}, "Nome breve (facoltativo): compare nel nome del file", nb), evSel && evSel.box, anagBox, sanBox, farmBox, fmtBar, taLabel,
+      h("label", {}, "Titolo", tit), edit ? null : h("label", {}, "Nome breve", nb), evSel && evSel.box, anagBox, sanBox, farmBox, fmtBar, taLabel,
       h("div", { class: "btnrow wrap" },
         h("a", { class: "btn", href: "#/p/" + encodeURIComponent(p.path) }, "Annulla"),
         shareBtn,
@@ -1136,7 +1137,6 @@ function viewReorder() {
   return h("section", {},
     h("div", { class: "card" },
       h("h2", {}, "Riordina file sciolti"),
-      h("p", { class: "muted" }, "Ho abbinato i file ai pazienti dal nome. Controlla e correggi, poi premi “Applica”. Nulla viene spostato prima."),
       rows.length ? h("div", { class: "rlist" }, rowEls) : h("p", {}, "✅ Nessun file sciolto."),
       rows.length ? h("div", { class: "btnrow" }, h("button", { class: "btn primary", onclick: apply }, "Applica")) : null),
     S.sc.models.length ? h("div", { class: "card" }, h("h4", {}, "Modelli e carte intestate (restano dove sono)"),
@@ -1177,7 +1177,6 @@ function viewSettings() {
       S.sc = applyHidden(S.raw || S.sc); render();
     } }, "Ripristina")))) : h("p", { class: "muted small" }, "Nessuna.");  return h("section", {},
     h("div", { class: "card" }, h("h2", {}, "Impostazioni"),
-      h("p", { class: "muted" }, "Intestazione, firma, timbro e aspetto dei documenti si modificano nell'editor di layout."),
       h("a", { class: "btn primary", href: "#/layout" }, "✎ Layout referti")),
     cardBmcSettings(),
     h("div", { class: "card" }, h("h4", {}, "Cartella OneDrive"),
@@ -1186,7 +1185,6 @@ function viewSettings() {
         h("button", { class: "btn small", onclick: () => pickFolder() }, "Cambia cartella"),
         h("button", { class: "btn small", onclick: () => { try { localStorage.removeItem("gp_root"); localStorage.removeItem("gp_bmc"); } catch {} location.reload(); } }, "Ripristina predefinita"))),
     h("div", { class: "card" }, h("h4", {}, "Diagnostica velocità"),
-      h("p", { class: "muted small" }, "Mostra dove l'app impiega tempo all'avvio. Se è lenta, copia questo testo e mandalo a chi sta sistemando l'app."),
       (() => {
         const diagText = async () => {
           let ver = "?"; try { ver = (await caches.keys()).join(", ") || "nessuna copia"; } catch {}
@@ -1239,7 +1237,7 @@ function viewLayout() {
       try { P[k] = await toPngDataUrl(inp.files[0], 600, k !== "logoData"); show(); upd(); } catch (e) { toast(e.message, true); }
     } });
     show();
-    return h("div", { class: "card inner" }, h("h4", {}, label), box, btns, h("p", { class: "muted small" }, hint));
+    return h("div", { class: "card inner" }, h("h4", {}, label), box, btns);
   };
 
   const save = async () => {
@@ -1294,7 +1292,6 @@ function viewLayout() {
   upd();
   return h("section", {},
     h("div", { class: "card" }, h("h2", {}, "Layout referti"),
-      h("p", { class: "muted" }, "Imposta i tuoi dati e l'aspetto: l'anteprima si aggiorna mentre modifichi. Il layout vale per tutti i nuovi documenti."),
       h("div", { class: "btnrow wrap" },
         h("button", { class: "btn primary", onclick: save }, "Salva layout"),
         h("button", { class: "btn", onclick: sampleDoc }, "⬇︎ Scarica esempio Word"),
@@ -1436,7 +1433,7 @@ function cardFarmaci(p) {
   const disegna = (meta) => {
     const pr = meta.prescrizioni || [];
     box.querySelectorAll("ul, .vuoto-ric").forEach((u) => u.remove());
-    if (!pr.length) { box.append(h("p", { class: "muted small vuoto-ric" }, "Nessuna ricetta ancora. I farmaci prescritti compariranno qui.")); return; }
+    if (!pr.length) return;
     const g = new Map();
     for (const x of pr) { const k = [x.nome, x.forma, x.dose].join("|"); const e = g.get(k) || { ...x, n: 0, ultima: "" }; e.n++; if ((x.data || "") >= e.ultima) { e.ultima = x.data || ""; e.pos = x.pos; e.conf = x.conf; } g.set(k, e); }
     box.append(h("ul", { class: "farmlist" }, ...[...g.values()].sort((a, b) => b.ultima.localeCompare(a.ultima)).map((e) => h("li", {},
@@ -1553,7 +1550,7 @@ function cardAnagrafica(p) {
     const has = ANAG_FIELDS.some(([k]) => a[k]);
     const rows = ANAG_FIELDS.filter(([k]) => a[k]).map(([k, l, t]) => h("div", { class: "kv" }, h("span", { class: "k" }, l), h("span", {}, t === "date" ? itDate(a[k]) + (age(a[k]) ? ` (${age(a[k])})` : "") : k === "sesso" ? ({ M: "Maschio", F: "Femmina" }[a[k]] || a[k]) : a[k])));
     box.replaceChildren(h("h4", {}, "Dati anagrafici"),
-      has ? h("div", { class: "kvs" }, rows) : h("p", { class: "muted small" }, "Nessun dato inserito. Se li inserisci compariranno nei documenti che scrivi per questo paziente."),
+      has ? h("div", { class: "kvs" }, rows) : "",
       h("button", { class: "btn small", onclick: () => edit(meta) }, has ? "Modifica" : "Inserisci dati"));
   };
   const edit = (meta) => {
@@ -1751,7 +1748,7 @@ function cardEventi(p) {
         h("span", { class: "fbody" }, h("span", { class: "fname" }, e.titolo),
           h("span", { class: "fmeta" }, [itDate(e.data), e.chiuso ? "chiuso" : "aperto", e.files.length + " file",(e.note || "").trim() ? "con note" : ""].filter(Boolean).join(" · ")))));
     box.replaceChildren(h("h4", {}, "Eventi"),
-      ordered.length ? h("ul", { class: "files" }, ordered.map(row)) : h("p", { class: "muted small" }, "Nessun evento. Un evento (es. “Febbre”) raggruppa i documenti di un episodio acuto."),
+      ordered.length ? h("ul", { class: "files" }, ordered.map(row)) : "",
       h("button", { class: "btn small", onclick: () => nuovo(meta) }, "+ Nuovo evento"));
   };
   const nuovo = (meta) => {
@@ -1778,7 +1775,6 @@ function cardNote(p) {
     const st = h("span", { class: "muted small" }, "");
     const ta = h("textarea", { rows: 6, placeholder: "Appunti riservati su questo paziente…", value: text, oninput: (e) => { text = e.target.value; st.textContent = text === saved ? "" : "modifiche non salvate"; } });
     box.replaceChildren(h("h4", {}, "🔒 Note private"), ta,
-      h("p", { class: "muted small" }, "Solo per te: non compaiono mai nei documenti e non stanno nella cartella del paziente (sono in “_Gestionale/note”)."),
       h("div", { class: "btnrow wrap" }, h("button", { class: "btn small primary", onclick: async () => {
         try {
           if (!meta.id) await saveMeta(p, meta);

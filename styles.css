@@ -438,7 +438,6 @@ body[data-page="1"] #detail .preview { background: #E9EDF1; border-radius: 12px;
 .rchip:has(input:checked) { border-color: var(--accent); background: #EAF3FB; color: #0B4F8A; }
 .rchip:has(input:checked)::before { content: "✓"; font-weight: 800; }
 .rchip:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-.docwrap { display: contents; }
 body[data-page="1"] #detail .btnrow { flex-wrap: nowrap; justify-content: flex-start; gap: 8px; }
 body[data-page="1"] #detail .btnrow .btn { min-height: 40px; padding: 0 14px; font-size: 14px; white-space: nowrap; }
 body[data-page="1"] #detail .btnrow .btn.primary { margin-left: auto; }
@@ -481,3 +480,35 @@ body[data-view="home"][data-tab="studio"] .pgo { font-size: 24px !important; }
 :is(body[data-wide="1"], body[data-page="1"]) :is(pre.diag, .tag) { font-size: var(--t-etichetta) !important; }
 :is(body[data-wide="1"], body[data-page="1"]) .tag { font-weight: 600; }
 :is(body[data-wide="1"], body[data-page="1"]) pre.diag { font-size: var(--t-sec) !important; }
+
+/* ===== Barra in alto con nome app: tolta nelle schermate dello Studio; i tre comandi stanno in fondo alla barra del titolo ===== */
+.appcmds { display: none; }
+body[data-wide="1"] .top, body[data-page="1"] .top, body[data-view="home"][data-tab="studio"] .top { display: none; }
+body[data-wide="1"] .appcmds, body[data-page="1"] .appcmds, body[data-view="home"][data-tab="studio"] .appcmds { display: flex; flex: none; gap: 2px; margin-left: 8px; }
+.appcmds .iconbtn { width: 40px; height: 40px; font-size: 22px; }
+.pbar .spacer { flex: 1; }
+.hname .sub:empty { display: none; }
+@media (max-width: 899px) {
+  body[data-wide="1"] .head2, body[data-page="1"] .pbar, body[data-view="home"][data-tab="studio"] .lband { position: relative; }
+  body[data-wide="1"] .head2 .appcmds, body[data-page="1"] .pbar .appcmds, body[data-view="home"][data-tab="studio"] .lband .appcmds { position: absolute; top: 6px; right: 6px; margin: 0; }
+  body[data-wide="1"] .hname { padding-right: 130px; }
+  body[data-page="1"] .pbar { padding-right: 130px; }
+}
+@media (max-width: 899px) { body[data-wide="1"] .hname .pback { display: inline-flex; } }
+@media (max-width: 899px) { body[data-wide="1"] .hname { padding-right: 100px; gap: 8px; } body[data-wide="1"] .hname .pback { padding: 0 9px; } body[data-wide="1"] .appcmds .iconbtn { width: 36px; } }
+
+/* ===== Barra del titolo: stessa altezza (76 px) e stessa posizione del titolo in tutte le schermate ===== */
+:root { --barra: 76px; }
+body[data-wide="1"] .head2, body[data-page="1"] .pbar, body[data-view="home"][data-tab="studio"] .lband { box-sizing: border-box; min-height: var(--barra); padding: 12px 24px; align-items: center; margin-bottom: 16px; }
+body[data-wide="1"] .head2 { gap: 8px 16px; }
+body[data-wide="1"] .head2 .hname { flex: 1 1 auto; min-height: 52px; align-items: center; min-width: 0; }
+body[data-wide="1"] .head2 .htitle { display: flex; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; min-width: 0; }
+body[data-wide="1"] .head2 .hacts { order: 2; margin-left: auto; flex: 0 0 auto; }
+body[data-wide="1"] .head2 .appcmds { order: 3; }
+body[data-wide="1"] .head2 .strip { order: 5; flex: 1 1 100%; padding: 0 0 4px; }
+body[data-view="home"][data-tab="studio"] #lcount { display: none; }
+body[data-page="1"] .pbar h1, body[data-wide="1"] .hname h1, body[data-view="home"][data-tab="studio"] .ltitle h1 { margin: 0; }
+body[data-page="1"] .pbar h1, body[data-wide="1"] .hname h1, body[data-view="home"][data-tab="studio"] .ltitle h1 { line-height: 32px !important; height: 32px; }
+body[data-page="1"] .pbar .pback, body[data-wide="1"] .hname .pback { min-width: 88px; justify-content: center; }
+body[data-wide="1"] .head2 { padding-bottom: 10px; margin-bottom: 12px; }
+body[data-wide="1"] .head2 .strip { padding: 0; }

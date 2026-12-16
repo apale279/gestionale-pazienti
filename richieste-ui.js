@@ -155,7 +155,7 @@ export function creaRichieste(c) {
     const ta = h("textarea", { rows: 8, value: ["Buongiorno, sono " + nome + ".", `Le chiedo di ${cosa} da questo link (ci vogliono pochi minuti):`, urlRichiesta(voce), "Il link vale 48 ore e si può usare una sola volta. Grazie."].join("\n") });
     const tel = numeroWhatsApp((meta.anagrafica || {}).telefono), mail = (meta.anagrafica || {}).email || "";
     const close = modal("Link pronto: invialo al paziente", h("div", {},
-      h("p", { class: "muted small" }, "Il messaggio si può modificare. L'invio lo fai tu dall'app che si apre."), ta,
+      ta,
       !tel ? h("p", { class: "warnmsg small" }, "Manca il telefono del paziente: WhatsApp si aprirà senza destinatario.") : null),
       [h("button", { class: "btn", onclick: () => close() }, "Chiudi"),
        h("button", { class: "btn", onclick: async () => { try { await navigator.clipboard.writeText(ta.value); toast("Messaggio copiato"); } catch { ta.select(); toast("Copialo a mano dal riquadro", true); } } }, "Copia"),
