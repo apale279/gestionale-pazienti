@@ -70,26 +70,31 @@ export function creaRichieste(c) {
     const meta = await loadMeta(p);
     const scelte = new Map();    // "gruppo:k" -> casella
     const sceltiConsensi = new Map();
-    const righe = (g) => CAMPI_RICHIESTA.filter((x) => x.gruppo === g).map((x) => {
+    const conta = h("span", { class: "rqcount" });
+    const aggiorna = () => { const n = [...scelte.values(), ...sceltiConsensi.values()].filter((c) => c.checked).length; conta.textContent = n ? n + (n === 1 ? " voce scelta" : " voci scelte") : "Nessuna voce scelta"; };
+    const chip = (cb, testo, stato, ok, titolo) => h("label", { class: "rchip" + (ok ? " ok" : ""), for: cb.id, title: titolo || "" }, cb, h("span", { class: "rctx" }, testo), stato ? h("small", {}, stato) : null);
+    const voci = (g) => CAMPI_RICHIESTA.filter((x) => x.gruppo === g);
+    const chipsDi = (g) => voci(g).map((x) => {
       const v = valoreAttuale(meta, g, x.k);
-      const cb = h("input", { type: "checkbox", id: `rc_${g}_${x.k}`, checked: !v });
+      const cb = h("input", { type: "checkbox", id: `rc_${g}_${x.k}`, checked: !v, onchange: aggiorna });
       scelte.set(g + ":" + x.k, cb);
-      return h("label", { class: "rcriga", for: cb.id }, cb, h("span", { class: "rctx" }, x.label), v ? h("span", { class: "muted small" }, "già compilato: " + breve(v)) : h("span", { class: "warnmsg small" }, "da compilare"));
+      return chip(cb, x.label, v ? "già compilato" : "da compilare", !!v, v ? breve(v) : "");
     });
-    const blocco = (g, tit) => h("div", { class: "rcgruppo" }, h("h4", {}, tit),
-      h("div", { class: "btnrow" }, h("button", { class: "btn small", type: "button", onclick: () => CAMPI_RICHIESTA.filter((x) => x.gruppo === g).forEach((x) => { scelte.get(g + ":" + x.k).checked = !valoreAttuale(meta, g, x.k); }) }, "Solo le vuote"),
-        h("button", { class: "btn small", type: "button", onclick: () => CAMPI_RICHIESTA.filter((x) => x.gruppo === g).forEach((x) => { scelte.get(g + ":" + x.k).checked = true; }) }, "Tutte"),
-        h("button", { class: "btn small", type: "button", onclick: () => CAMPI_RICHIESTA.filter((x) => x.gruppo === g).forEach((x) => { scelte.get(g + ":" + x.k).checked = false; }) }, "Nessuna")),
-      ...righe(g));
-    const boxCons = h("div", { class: "rcgruppo" }, h("h4", {}, "Consensi da firmare"),
-      ...CONSENSI.map((x) => {
+    const imposta = (g, f) => { voci(g).forEach((x) => { scelte.get(g + ":" + x.k).checked = f(valoreAttuale(meta, g, x.k)); }); aggiorna(); };
+    const seg = (g) => h("div", { class: "rqseg" },
+      h("button", { class: "btn small", type: "button", onclick: () => imposta(g, (v) => !v) }, "Solo le vuote"),
+      h("button", { class: "btn small", type: "button", onclick: () => imposta(g, () => true) }, "Tutte"),
+      h("button", { class: "btn small", type: "button", onclick: () => imposta(g, () => false) }, "Nessuna"));
+    const blocco = (g, tit) => h("section", { class: "rqgruppo" }, h("div", { class: "rqhead" }, h("h4", {}, tit), seg(g)), h("div", { class: "rqchips" }, ...chipsDi(g)));
+    const boxCons = h("section", { class: "rqgruppo" }, h("div", { class: "rqhead" }, h("h4", {}, "Consensi da firmare")),
+      h("div", { class: "rqchips" }, ...CONSENSI.map((x) => {
         const r = (meta.consensi || []).find((y) => y.id === x.id), firmato = r && r.stato === "firmato";
-        const cb = h("input", { type: "checkbox", id: "rcc_" + x.id, checked: false }); sceltiConsensi.set(x.id, cb);
-        return h("label", { class: "rcriga", for: cb.id }, cb, h("span", { class: "rctx" }, x.nomeBreve + " · " + x.titolo.split(" · ")[0]), firmato ? h("span", { class: "okmsg small" }, "già firmato il " + itDate((r.firmatoIl || "").slice(0, 10))) : null);
-      }));
+        const cb = h("input", { type: "checkbox", id: "rcc_" + x.id, checked: false, onchange: aggiorna }); sceltiConsensi.set(x.id, cb);
+        return chip(cb, x.nomeBreve, firmato ? "firmato il " + itDate((r.firmatoIl || "").slice(0, 10)) : "da firmare", !!firmato, x.titolo.split(" · ")[0]);
+      })));
+    aggiorna();
     const close = modal("Richiedi dati al paziente",
-      h("div", { class: "rcbox" }, h("p", { class: "muted small" }, "Il paziente riceve un modulo vuoto con solo le voci spuntate. Le voci già compilate non sono spuntate: spunta quelle che vuoi ricontrollare."),
-        blocco("anagrafica", "Dati anagrafici"), blocco("sanitari", "Dati sanitari"), boxCons),
+      h("div", { class: "rcbox" }, h("div", { class: "rqtop" }, conta), blocco("anagrafica", "Dati anagrafici"), blocco("sanitari", "Dati sanitari"), boxCons),
       [h("button", { class: "btn", onclick: () => close() }, "Annulla"),
        h("button", { class: "btn primary", onclick: async () => {
          const campi = CAMPI_RICHIESTA.filter((x) => scelte.get(x.gruppo + ":" + x.k).checked).map((x) => ({ k: x.k, label: x.label, tipo: x.tipo || "text", g: x.gruppo }));
@@ -106,6 +111,7 @@ export function creaRichieste(c) {
          }
          close(); await crea(p, meta, campi, cons);
        } }, "Crea il link")]);
+    const mm = [...document.querySelectorAll(".overlay .modal")].pop(); if (mm) mm.classList.add("wide", "rq"); aggiorna();
   }
 
   // Un solo link per richiesta, a più passi: 1) dati (partono subito) 2) ogni consenso (parte alla firma).
@@ -164,7 +170,7 @@ export function creaRichieste(c) {
     const box = h("div", { class: "card", style: "display:none" });
     let metaCorrente, controllando = false;
     const disegna = (meta) => {
-      const lista = (meta.richieste || []).filter((v) => v.kind === "richiesta" && Array.isArray(v.fatto)); // le vecchie richieste a link singolo non si mostrano
+      const lista = (meta.richieste || []).filter((v) => v.kind === "richiesta" && Array.isArray(v.fatto) && !completa(v)); // solo quelle ancora aperte: le vecchie a link singolo e quelle concluse non si mostrano
       box.style.display = lista.length ? "" : "none";
       box.replaceChildren(h("h4", {}, "Richieste al paziente"),
         h("ul", { class: "files" }, lista.map((v) => h("li", { class: "frow rcreq" },

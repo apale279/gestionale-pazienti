@@ -205,6 +205,10 @@ function render() {
   }
   document.body.dataset.view = r.name === "home" ? "home" : "detail";
   { const wp = r.name === "p" ? patientByKey(r.arg) : null; document.body.dataset.wide = wp && wp.group !== "BMC" ? "1" : ""; } // scheda a tutto schermo, senza elenco accanto
+  // Le altre schermate (nuovo documento, impostazioni…) hanno lo stesso stile della scheda: a tutto schermo, con barra in alto. BMC resta com'era.
+  const pagPaz = ["nuovo", "modifica", "consenso"].includes(r.name) ? patientByKey(r.arg) : null;
+  const pagina = pagPaz ? pagPaz.group !== "BMC" : ["riordina", "impostazioni", "layout"].includes(r.name) || (r.name === "paziente" && r.arg !== "bmc");
+  document.body.dataset.page = pagina ? "1" : ""; document.body.dataset.route = r.name;
   renderList();
   const d = $("#detail");
   d.replaceChildren();
@@ -230,9 +234,19 @@ function render() {
   else if (r.name === "modifica") d.append(viewEditDoc(r.arg, r.extra));
   else if (r.name === "bmcfiles") d.append(viewBmcFiles());
   else d.append(viewHome());
+  if (pagina) {
+    const bar = barraPagina(r, pagPaz); d.prepend(bar);
+    const t = bar.querySelector("h1").textContent.trim();
+    d.querySelectorAll("h2").forEach((x) => { if (x.textContent.trim() === t) x.style.display = "none"; }); // titolo già nella barra
+  }
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", render);
+const TITOLI_PAGINA = { nuovo: "Nuovo documento", modifica: "Modifica documento", consenso: "Firma del consenso", riordina: "File sciolti", impostazioni: "Impostazioni", layout: "Layout dei documenti", paziente: "Nuovo paziente" };
+function barraPagina(r, paz) {
+  return h("div", { class: "pbar" }, h("a", { class: "btn small pback", href: paz ? "#/p/" + encodeURIComponent(paz.path) : "#/" }, paz ? "‹ Scheda" : "‹ Elenco"),
+    h("h1", {}, TITOLI_PAGINA[r.name] || ""), paz ? h("span", { class: "muted" }, paz.name) : null);
+}
 
 // ---------- elenco ----------
 const setTab = (t) => { S.tab = t; try { localStorage.setItem("gp_tab", t); } catch {} };
@@ -525,7 +539,7 @@ function testataClinica(p, azioni) {
   const pill = (cls, label, text, ...extra) => h("div", { class: "pill " + cls }, h("div", { class: "pmain" }, h("small", {}, label), h("b", { class: "pt", title: text }, text)), ...extra);
   const disegna = (meta) => {
     const sn = meta.sanitari || {}, an = meta.anagrafica || {};
-    sub.textContent = [({ M: "Maschio", F: "Femmina" }[an.sesso] || ""), age(an.nascita), S.sc.namesOnly ? "" : `${p.files.length} documenti`].filter(Boolean).join(" · ");
+    sub.textContent = [({ M: "Maschio", F: "Femmina" }[an.sesso] || ""), age(an.nascita), S.sc.namesOnly ? "" : `${p.files.filter((f) => f.sub || !(meta.consensi || []).some((r) => r.file === f.name)).length} documenti`].filter(Boolean).join(" · ");
     const al = (sn.allergie || "").trim();
     const farm = [...(sn.terapiaFarmaci || []).map(nomeFarmaco), ...(sn.terapia || "").split(/\n+/).map((x) => x.trim()).filter(Boolean)];
     let terapia;
@@ -558,31 +572,44 @@ function viewPatient(key) {
       onchange: () => inp.files.length && attachFlow(p, [...inp.files]) });
     document.body.append(inp); inp.click(); setTimeout(() => inp.remove(), 60000);
   };
-  const groups = new Map();
-  for (const f of p.files) { if (!groups.has(f.sub)) groups.set(f.sub, []); groups.get(f.sub).push(f); }
-  const keys = [...groups.keys()].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b, "it")));
-  const folderBtn = h("button", { class: "btn", title: "Apri la cartella del paziente su OneDrive", onclick: () => openFolderOnline(p.path, folderBtn.dataset.url) }, "📁 Apri cartella");
+  const folderBtn = h("button", { class: "btn", title: "Apri la cartella del paziente su OneDrive", onclick: () => openFolderOnline(p.path, folderBtn.dataset.url) }, "📁 Cartella");
   S.drive.stat(p.path).then((it) => { if (it && it.webUrl) folderBtn.dataset.url = it.webUrl; }).catch(() => {});
-  const documenti = S.sc.namesOnly ? h("div", { class: "card" }, h("h4", {}, "Documenti"), h("div", { class: "spinner" })) :
-    p.loadError ? h("div", { class: "card" }, h("p", {}, "⚠︎ Non sono riuscito a leggere i documenti di questo paziente. Premi ⟳ in alto per riprovare.")) :
-    p.files.length ? keys.map((k) => h("div", { class: "card" },
-      h("h4", {}, k ? "📁 " + k : "Documenti" + (keys.length === 1 ? ` (${p.files.length})` : "")),
+  // I consensi firmati stanno nel riquadro Consensi, non tra i Documenti.
+  const docBox = h("div", { class: "docwrap" });
+  const disegnaDoc = (meta) => {
+    const esclusi = new Set(((meta && meta.consensi) || []).map((r) => r.file).filter(Boolean));
+    const files = p.files.filter((f) => f.sub || !esclusi.has(f.name));
+    const groups = new Map();
+    for (const f of files) { if (!groups.has(f.sub)) groups.set(f.sub, []); groups.get(f.sub).push(f); }
+    const keys = [...groups.keys()].sort((a, b) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b, "it")));
+    docBox.replaceChildren(...(files.length ? keys.map((k) => h("div", { class: "card" },
+      h("h4", {}, k ? "📁 " + k : "Documenti" + (keys.length === 1 ? ` (${files.length})` : "")),
       h("ul", { class: "files" }, groups.get(k).map((f) => fileRow(f, true, p))))) :
-      h("div", { class: "card" }, h("h4", {}, "Documenti"), h("p", { class: "muted" }, "Cartella vuota. Crea un documento o allega un file."));
+      [h("div", { class: "card" }, h("h4", {}, "Documenti"), h("p", { class: "muted" }, "Cartella vuota. Crea un documento o allega un file."))]));
+  };
+  if (S.sc.namesOnly) docBox.append(h("div", { class: "card" }, h("h4", {}, "Documenti"), h("div", { class: "spinner" })));
+  else if (p.loadError) docBox.append(h("div", { class: "card" }, h("p", {}, "⚠︎ Non sono riuscito a leggere i documenti di questo paziente. Premi ⟳ in alto per riprovare.")));
+  else {
+    docBox.append(h("div", { class: "card" }, h("h4", {}, "Documenti"), h("div", { class: "spinner" })));
+    loadMeta(p).then(disegnaDoc);
+    const riDisegna = (ev) => { if (!docBox.isConnected) return document.removeEventListener("metasalvata", riDisegna); if (ev.detail === p.path) loadMeta(p).then(disegnaDoc); };
+    document.addEventListener("metasalvata", riDisegna);
+  }
+  const documenti = docBox;
   return h("section", { class: "pwide" },
     testataClinica(p, [
       h("a", { class: "btn primary", href: "#/nuovo/" + pk }, "📝 Nuovo documento"),
       richiesteUI().btnRichiedi(p),
-      h("button", { class: "btn", onclick: () => pick(false) }, "📎 Allega file"),
-      h("button", { class: "btn", onclick: () => scanFlow(p) }, "📷 Scatta foto"),
-      matchMedia("(pointer: coarse)").matches ? null : h("button", { class: "btn", onclick: () => qrFlow(p) }, "📲 Foto dal telefono"),
+      h("button", { class: "btn", onclick: () => pick(false) }, "📎 Allega"),
+      h("button", { class: "btn", onclick: () => scanFlow(p) }, "📷 Foto"),
+      matchMedia("(pointer: coarse)").matches ? null : h("button", { class: "btn", onclick: () => qrFlow(p) }, "📲 Da telefono"),
       folderBtn]),
     h("div", { class: "pgrid" },
       h("div", { class: "pc c3 ab", "data-ic": "user" }, cardAnagrafica(p)),
       h("div", { class: "pc c6 main ab", "data-ic": "heart" }, cardSanitari(p)),
       h("div", { class: "pc c3 quiet ab", "data-ic": "cal" }, cardEventi(p)),
       h("div", { class: "pc c8 main stack", "data-ic": "file" }, documenti),
-      h("div", { class: "pc c4 stack", "data-ic": "pill" }, cardFarmaci(p), richiesteUI().cardRichieste(p)),
+      h("div", { class: "pc c4 stack", "data-ic": "pill" }, cardFarmaci(p)),
       h("div", { class: "pc c6 quiet", "data-ic": "sign" }, cardConsensi(p)),
       h("div", { class: "pc c6", "data-ic": "lock" }, cardNote(p))),
     h("div", { class: "card subtle" },
@@ -1466,8 +1493,7 @@ function cardConsensi(p) {
           h("a", { class: "btn small", href: "#/consenso/" + pk + "/" + c.id }, r ? "Rifai" : "✍️ Firma PDF"))); };
     box.replaceChildren(h("h4", {}, "Consensi"),
       daFirmare && manca.length ? h("p", { class: "consalert" }, "⚠︎ Mancano dati del paziente: " + manca.join(", ") + ". Senza questi non si può firmare al PC.") : "",
-      h("ul", { class: "files" }, CONSENSI.map(riga)),
-      h("p", { class: "muted small" }, "Il PDF si crea solo quando lo scarichi o lo fai firmare, con i dati del paziente di quel momento. Per il link usa “📨 Richiedi dati”."));
+      h("ul", { class: "files" }, CONSENSI.map(riga)));
   };
   loadMeta(p).then(show);
   const ascolta = (e) => { if (!box.isConnected && box.dataset.v) return document.removeEventListener("metasalvata", ascolta); if (e.detail === p.path) loadMeta(p).then(show); };
